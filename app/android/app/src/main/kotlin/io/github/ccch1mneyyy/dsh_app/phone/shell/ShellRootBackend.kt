@@ -92,14 +92,13 @@ internal class ShellRootBackend(private val context: Context, private val onChan
     }
     private fun valid(ticket: Long): Boolean = synchronized(guard) { generation == ticket }
     private fun finish(ticket: Long) = synchronized(guard) {
-        if (generation == ticket) { busy = false; guard.notifyAll() }
+        if (generation == ticket) { busy = false }
     }
 
     fun disconnect() {
         val shouldClean = synchronized(guard) {
             ++generation
             channel?.close(); channel = null
-            guard.notifyAll()
             if (busy) false else { busy = true; true }
         }
         if (shouldClean) {
