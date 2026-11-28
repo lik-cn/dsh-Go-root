@@ -1929,6 +1929,65 @@ class L10nEn extends L10n {
       'The outcome could not be confirmed. Verify it first; never automatically retry a dispatched command.';
 
   @override
+  String get androidShellRootTitle => 'Root Shell';
+
+  @override
+  String get androidShellRootEnable => 'Allow Root Shell';
+
+  @override
+  String get androidShellRootSubtitle =>
+      'Run Android system commands as root through Magisk / KernelSU / APatch su, not bash inside Ubuntu.';
+
+  @override
+  String get androidShellRootHint =>
+      'Rooted phone: turn on the switch, allow DSH Go in Magisk / KernelSU, then verify. Without root, use the Shizuku / self-ADB channels above.';
+
+  @override
+  String get androidShellRootNotVerified => 'Root authorization not verified yet';
+
+  @override
+  String get androidShellRootAuthorize => 'Request authorization and verify root';
+
+  @override
+  String get androidShellRootAuthorizeHint =>
+      'This button starts the root channel through su. The first call surfaces the Magisk / KernelSU authorization prompt, then verifies automatically. Opening or refreshing this page never requests permission.';
+
+  @override
+  String get androidShellRootRiskTitle => 'Allow Android system commands as root?';
+
+  @override
+  String get androidShellRootRiskBody =>
+      'Commands run as UID 0 with the highest system privileges and may change or break the system, apps, and shared files. Screen app rules cannot fully protect against them. Every command still requires separate native confirmation. Only allow commands you understand and trust.';
+
+  @override
+  String get androidShellRootRiskAction => 'Allow Root Shell';
+
+  @override
+  String get androidShellRootAvailable => 'su detected';
+
+  @override
+  String get androidShellRootConnected => 'root connected';
+
+  @override
+  String get androidShellRootChannel => 'Root Shell';
+
+  @override
+  String get androidShellErrorRootUnavailable =>
+      'No su binary detected. Root and install Magisk / KernelSU / APatch first.';
+
+  @override
+  String get androidShellErrorRootPermissionRequired =>
+      'Root authorization not verified yet. Press Request authorization and verify root.';
+
+  @override
+  String get androidShellErrorRootIdentityMismatch =>
+      'Root channel identity verification failed (UID is not 0). Check the manager authorization.';
+
+  @override
+  String get androidShellErrorRootDenied =>
+      'Root authorization was denied or not granted. Allow DSH Go in the manager and retry.';
+
+  @override
   String get androidBackgroundProtectionTitle => 'Enhanced background protection';
 
   @override

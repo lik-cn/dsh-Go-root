@@ -4,6 +4,8 @@ import android.os.Bundle
 import io.github.ccch1mneyyy.dsh_app.phone.background.Bundles
 import io.github.muntashirakon.adb.AdbStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -16,6 +18,7 @@ internal class ShellLink(
     private val exchange: (Bundle) -> Bundle,
     private val transportAlive: () -> Boolean,
     private val retire: () -> Unit,
+    private val rpcTimeoutMs: Long = ShellProtocol.RPC_TIMEOUT_MS,
 ) {
     private val closed = AtomicBoolean(false)
     private val serial = Any()
@@ -44,7 +47,7 @@ internal class ShellLink(
             if (!beforeSend()) shellBundle(ShellProtocol.failure("cancelled")) else exchange(shellBundle(body))
         }
         try {
-            future.get(ShellProtocol.RPC_TIMEOUT_MS, TimeUnit.MILLISECONDS).shellMap()
+            future.get(rpcTimeoutMs, TimeUnit.MILLISECONDS).shellMap()
         } catch (error: Exception) {
             future.cancel(true)
             close()
@@ -71,6 +74,27 @@ internal class ShellLink(
                 ShellWire.write(output, Bundles.marshal(request))
                 Bundles.unmarshal(ShellWire.read(input) ?: throw IOException("transportLost"))
             }, { !stream.isClosed }, { stream.close() })
+        }
+
+        /**
+         * A root link is the same framed protocol as the adb one, but the process is
+         * `su -c "CLASSPATH=… exec /system/bin/app_process /system/bin AndroidShellMain"`.
+         * The root backend passes its own RPC timeout: the first su call can block on a
+         * Magisk/KernelSU/APatch authorization prompt for a while.
+         */
+        fun root(
+            input: InputStream,
+            output: OutputStream,
+            alive: () -> Boolean,
+            retire: () -> Unit,
+            rpcTimeoutMs: Long,
+        ): ShellLink {
+            var synced = false
+            return ShellLink("root", { request ->
+                if (!synced) { ShellWire.sync(input); synced = true }
+                ShellWire.write(output, Bundles.marshal(request))
+                Bundles.unmarshal(ShellWire.read(input) ?: throw IOException("transportLost"))
+            }, alive, retire, rpcTimeoutMs)
         }
     }
 }

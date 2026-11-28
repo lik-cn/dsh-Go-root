@@ -3476,6 +3476,108 @@ abstract class L10n {
   /// **'未能确认操作结果。先核实结果；已派发的命令不要自动重试。'**
   String get androidShellErrorUnknown;
 
+  /// No description provided for @androidShellRootTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root Shell'**
+  String get androidShellRootTitle;
+
+  /// No description provided for @androidShellRootEnable.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许 Root Shell'**
+  String get androidShellRootEnable;
+
+  /// No description provided for @androidShellRootSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'通过 Magisk / KernelSU / APatch 的 su 以 root 身份执行 Android 系统命令，不是 Ubuntu 里的 bash。'**
+  String get androidShellRootSubtitle;
+
+  /// No description provided for @androidShellRootHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'已 Root 的手机：开启开关，在 Magisk / KernelSU 等管理器允许 DSH Go，再点验证。未 Root 可用上方 Shizuku / 自连 ADB 通道。'**
+  String get androidShellRootHint;
+
+  /// No description provided for @androidShellRootNotVerified.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未验证 root 授权'**
+  String get androidShellRootNotVerified;
+
+  /// No description provided for @androidShellRootAuthorize.
+  ///
+  /// In zh, this message translates to:
+  /// **'申请授权并验证 root'**
+  String get androidShellRootAuthorize;
+
+  /// No description provided for @androidShellRootAuthorizeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'点此按钮会通过 su 拉起 root 通道；首次会弹出 Magisk / KernelSU 授权窗口，授权后自动验证。打开本页或刷新不会申请授权。'**
+  String get androidShellRootAuthorizeHint;
+
+  /// No description provided for @androidShellRootRiskTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许以 root 执行 Android 系统命令？'**
+  String get androidShellRootRiskTitle;
+
+  /// No description provided for @androidShellRootRiskBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'命令以 UID 0 运行，拥有系统最高权限，可能修改或破坏系统、应用和共享文件。它不受屏幕应用名单完整保护；每条命令仍会单独请求原生确认。只允许你理解并信任的命令。'**
+  String get androidShellRootRiskBody;
+
+  /// No description provided for @androidShellRootRiskAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许 Root Shell'**
+  String get androidShellRootRiskAction;
+
+  /// No description provided for @androidShellRootAvailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'检测到 su'**
+  String get androidShellRootAvailable;
+
+  /// No description provided for @androidShellRootConnected.
+  ///
+  /// In zh, this message translates to:
+  /// **'root 已连接'**
+  String get androidShellRootConnected;
+
+  /// No description provided for @androidShellRootChannel.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root Shell'**
+  String get androidShellRootChannel;
+
+  /// No description provided for @androidShellErrorRootUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'未检测到 su，请先 Root 并安装 Magisk / KernelSU / APatch。'**
+  String get androidShellErrorRootUnavailable;
+
+  /// No description provided for @androidShellErrorRootPermissionRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未验证 root 授权，请点「申请授权并验证 root」。'**
+  String get androidShellErrorRootPermissionRequired;
+
+  /// No description provided for @androidShellErrorRootIdentityMismatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'root 通道身份验证失败（UID 非 0），请检查管理器授权。'**
+  String get androidShellErrorRootIdentityMismatch;
+
+  /// No description provided for @androidShellErrorRootDenied.
+  ///
+  /// In zh, this message translates to:
+  /// **'root 授权被拒绝或未授予，请在管理器中允许 DSH Go 后重试。'**
+  String get androidShellErrorRootDenied;
+
   /// No description provided for @androidBackgroundProtectionTitle.
   ///
   /// In zh, this message translates to:

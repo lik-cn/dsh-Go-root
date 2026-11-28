@@ -26,6 +26,8 @@ void main() {
     expect(status.shizuku.installed, isTrue);
     expect(status.shizuku.running, isTrue);
     expect(status.shizuku.granted, isFalse);
+    expect(status.root.available, isTrue);
+    expect(status.root.connected, isFalse);
     expect(status.adb.paired, isTrue);
     expect(status.adb.connected, isTrue);
     expect(status.limits['maxCommandBytes'], 2048);
@@ -36,7 +38,7 @@ void main() {
       {},
       {...shellStatus(), 'v': 2},
       {...shellStatus(), 'v': 1.0},
-      {...shellStatus(), 'backend': 'root'},
+      {...shellStatus(), 'backend': 'unknown'},
       {...shellStatus(), 'enabled': 1},
       {...shellStatus(), 'ready': 'yes'},
     ]) {

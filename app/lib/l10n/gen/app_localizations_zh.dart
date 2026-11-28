@@ -1831,6 +1831,61 @@ class L10nZh extends L10n {
   String get androidShellErrorUnknown => '未能确认操作结果。先核实结果；已派发的命令不要自动重试。';
 
   @override
+  String get androidShellRootTitle => 'Root Shell';
+
+  @override
+  String get androidShellRootEnable => '允许 Root Shell';
+
+  @override
+  String get androidShellRootSubtitle =>
+      '通过 Magisk / KernelSU / APatch 的 su 以 root 身份执行 Android 系统命令，不是 Ubuntu 里的 bash。';
+
+  @override
+  String get androidShellRootHint =>
+      '已 Root 的手机：开启开关，在 Magisk / KernelSU 等管理器允许 DSH Go，再点验证。未 Root 可用上方 Shizuku / 自连 ADB 通道。';
+
+  @override
+  String get androidShellRootNotVerified => '尚未验证 root 授权';
+
+  @override
+  String get androidShellRootAuthorize => '申请授权并验证 root';
+
+  @override
+  String get androidShellRootAuthorizeHint =>
+      '点此按钮会通过 su 拉起 root 通道；首次会弹出 Magisk / KernelSU 授权窗口，授权后自动验证。打开本页或刷新不会申请授权。';
+
+  @override
+  String get androidShellRootRiskTitle => '允许以 root 执行 Android 系统命令？';
+
+  @override
+  String get androidShellRootRiskBody =>
+      '命令以 UID 0 运行，拥有系统最高权限，可能修改或破坏系统、应用和共享文件。它不受屏幕应用名单完整保护；每条命令仍会单独请求原生确认。只允许你理解并信任的命令。';
+
+  @override
+  String get androidShellRootRiskAction => '允许 Root Shell';
+
+  @override
+  String get androidShellRootAvailable => '检测到 su';
+
+  @override
+  String get androidShellRootConnected => 'root 已连接';
+
+  @override
+  String get androidShellRootChannel => 'Root Shell';
+
+  @override
+  String get androidShellErrorRootUnavailable => '未检测到 su，请先 Root 并安装 Magisk / KernelSU / APatch。';
+
+  @override
+  String get androidShellErrorRootPermissionRequired => '尚未验证 root 授权，请点「申请授权并验证 root」。';
+
+  @override
+  String get androidShellErrorRootIdentityMismatch => 'root 通道身份验证失败（UID 非 0），请检查管理器授权。';
+
+  @override
+  String get androidShellErrorRootDenied => 'root 授权被拒绝或未授予，请在管理器中允许 DSH Go 后重试。';
+
+  @override
   String get androidBackgroundProtectionTitle => '增强保活';
 
   @override

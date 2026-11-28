@@ -9,6 +9,8 @@ object ShellProtocol {
     const val MAX_OUTPUT_BYTES = 64 * 1024
     const val MAX_COMMAND_BYTES = 2048
     const val RPC_TIMEOUT_MS = 5_000L
+    /** The first su call can block on a Magisk/KernelSU/APatch authorization prompt. */
+    const val ROOT_RPC_TIMEOUT_MS = 30_000L
 
     fun commandError(command: String): String? = when {
         command.isBlank() -> "invalidCommand"
@@ -27,6 +29,7 @@ object ShellProtocol {
     fun validUid(backend: String, uid: Int): Boolean = when (backend) {
         "adb" -> uid == 2000
         "shizuku" -> uid == 2000 || uid == 0
+        "root" -> uid == 0
         else -> false
     }
 
