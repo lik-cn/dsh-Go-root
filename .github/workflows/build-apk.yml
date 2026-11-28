@@ -61,6 +61,9 @@ jobs:
         run: |
           version=$(python3 -c 'import json; print(json.load(open("runtime/tawcroot/source.json"))["ndkVersion"])')
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$version" "platforms;android-35" "build-tools;35.0.0"
+          # build-apk.sh calls runtime/tawcroot/build.py without --ndk, which resolves
+          # ANDROID_NDK_HOME first; point it at the exact pinned NDK we just installed.
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$version" >> "$GITHUB_ENV"
 
       # runtime.yml caches the large downloads by hash; reuse the same cache so a fork build
       # does not re-download the Node/Ubuntu/Python archives from scratch.
