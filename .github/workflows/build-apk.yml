@@ -41,7 +41,6 @@ jobs:
       FLUTTER_VERSION: 3.47.7
       GRADLE_VERSION: 9.3.1
       TZ: Asia/Shanghai
-      PUB_HOSTED_URL: https://pub.flutter-io.cn
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
