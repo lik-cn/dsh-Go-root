@@ -3819,6 +3819,11 @@ class L10nZh extends L10n {
   String get chatBackgroundTaskMessage => '后台任务消息';
 
   @override
+  String chatHeaderJobs(int count) {
+    return '$count 个后台任务';
+  }
+
+  @override
   String get chatDeclineQuestion => '不回答';
 
   @override
@@ -5226,6 +5231,35 @@ class L10nZh extends L10n {
 
   @override
   String get companionLogOlder => '加载更早的记录';
+
+  @override
+  String companionLogSteps(int count) {
+    return '$count 步';
+  }
+
+  @override
+  String get companionLogFilterAll => '全部';
+
+  @override
+  String get companionLogFilterMedia => '图片和文件';
+
+  @override
+  String get companionLogFilterScreen => '她看屏说的';
+
+  @override
+  String get companionLogSearch => '搜索聊天记录';
+
+  @override
+  String get companionLogNoMatch => '没有找到相关的记录。';
+
+  @override
+  String get companionLogScreenTag => '看屏';
+
+  @override
+  String get companionLogExpand => '展开聊天记录';
+
+  @override
+  String get companionLogCollapse => '回到小屋';
 
   @override
   String get companionMenuHistory => '查看聊天记录';
@@ -10132,6 +10166,42 @@ class L10nZh extends L10n {
   String get featuresPermissionResetDefault => '恢复默认';
 
   @override
+  String get feelSection => '声音与触感';
+
+  @override
+  String get feelHaptics => '触感反馈';
+
+  @override
+  String get feelHapticsHint => '点按和切换时轻震；完成、等你确认、提问、出错各有自己的节奏';
+
+  @override
+  String get feelStreamHaptics => '回复输出时轻震';
+
+  @override
+  String get feelStreamHapticsHint => '回复出来时跟着轻震：文字很轻，新段落稍重，代码更脆，工具开始和返回各一下';
+
+  @override
+  String get feelSounds => '界面音效';
+
+  @override
+  String get feelSoundsHint => '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；手机静音时不响';
+
+  @override
+  String get feelLaunchSound => '启动音';
+
+  @override
+  String get feelLaunchSoundHint => '打开 App 时，启动画面配一段短音';
+
+  @override
+  String get searchKwFeelHaptics => '震动,振动,触感,触觉,马达,线性马达,haptic';
+
+  @override
+  String get searchKwFeelSounds => '声音,音效,提示音,完成提示,静音,sound';
+
+  @override
+  String get searchKwFeelLaunchSound => '启动音,开机音,启动音效,启动动画,开屏,launch sound';
+
+  @override
   String get fileImageName => '图片';
 
   @override
@@ -10616,6 +10686,12 @@ class L10nZh extends L10n {
 
   @override
   String get hubTabSubagents => '子代理';
+
+  @override
+  String get hubTabJobs => '后台';
+
+  @override
+  String get hubSessionJobs => '后台任务';
 
   @override
   String get hubPlugins => '插件';
@@ -11478,6 +11554,12 @@ class L10nZh extends L10n {
   String get launchBackdropBlack => '黑色';
 
   @override
+  String get launchSound => '播放声音';
+
+  @override
+  String get launchSoundHint => '视频自带的声音，手机静音或振动时不响';
+
+  @override
   String get launchReplace => '更换图片或视频';
 
   @override
@@ -11555,7 +11637,7 @@ class L10nZh extends L10n {
   String get iconShortcutFailed => '没能添加，稍后再试';
 
   @override
-  String get searchKwLaunchScreen => '开屏,启动动画,闪屏,开机画面,欢迎画面';
+  String get searchKwLaunchScreen => '开屏,启动动画,闪屏,开机画面,欢迎画面,启动声音,开屏视频';
 
   @override
   String get searchKwIconShortcut => '快捷方式,自定义图标,桌面图片,换图标';
@@ -11936,6 +12018,19 @@ class L10nZh extends L10n {
 
   @override
   String get localEnvTavernDetail => '接回 DeepSeek 的对话也在这里 · 不用安装';
+
+  @override
+  String get marketDisclaimerTitle => '插件市场风险提示与免责声明';
+
+  @override
+  String get marketDisclaimerBody =>
+      '第三方插件由各自的开发者提交和维护。收录、上架或通过自动检查不代表 DSH Go 官方推荐，也不保证插件的安全性、隐私保护或兼容性。插件内的外部链接、推广及付费服务不是 DSH Go 官方服务。\n\n插件可能联网、加载远程内容，或在其运行权限范围内读取、修改或传输数据。安装或更新前，请核对开发者、插件来源、所需权限和隐私说明。不要向不可信的插件提供密码、API 密钥或其他敏感信息，也不要通过不明链接登录或付款。\n\n第三方开发者依法对其插件及服务承担相应责任。本声明不限制用户依法享有的权利，也不免除 DSH Go 依法应承担的责任。发现异常时，请停用插件并通过项目反馈渠道提交插件名称、版本和问题描述。请勿附带密钥或未脱敏的日志。';
+
+  @override
+  String get marketDisclaimerLeave => '暂不进入';
+
+  @override
+  String get marketDisclaimerAccept => '我已阅读，进入市场';
 
   @override
   String get marketSectionOfficial => '官方';
@@ -15628,6 +15723,23 @@ class L10nZh extends L10n {
   String get pluginsSettingsReadOnly => '这台主机的设置是只读的';
 
   @override
+  String get pluginsImportLocal => '从本地导入';
+
+  @override
+  String pluginsImportLocalConfirm(String name, String version) {
+    return '包名：$name · 版本：$version\n\n插件代码会在这台手机的本机引擎中运行。\n\n请只安装你信任的软件包。';
+  }
+
+  @override
+  String get pluginsImportLocalInvalid => '请选择用 npm pack 打包的 .tgz DSH 插件。';
+
+  @override
+  String get pluginsImportLocalTooLarge => '软件包过大：压缩包不能超过 32 MB，解压后不能超过 128 MB。';
+
+  @override
+  String get pluginsImportLocalReadFailed => '没能读取或保存软件包，请重新选择文件。';
+
+  @override
   String get pluginsImportLocalOnly => '只能导入到本机';
 
   @override
@@ -17109,6 +17221,181 @@ class L10nZh extends L10n {
   String plugViewGalleryPicture(int index) {
     return '第 $index 张';
   }
+
+  @override
+  String get pullRequestRowTitle => 'PR';
+
+  @override
+  String get pullRequestDraft => '草稿';
+
+  @override
+  String get pullRequestMerged => '已合并';
+
+  @override
+  String get pullRequestClosed => '已关闭';
+
+  @override
+  String get pullRequestOpen => '开着';
+
+  @override
+  String pullRequestChecksShort(int passed, int total) {
+    return 'CI $passed/$total';
+  }
+
+  @override
+  String get pullRequestConflicts => '有冲突';
+
+  @override
+  String get pullRequestChangesRequested => '要求修改';
+
+  @override
+  String get pullRequestApproved => '已批准';
+
+  @override
+  String get pullRequestReviewRequired => '待审';
+
+  @override
+  String get pullRequestSignInValue => '登录后可看';
+
+  @override
+  String get pullRequestNoAccessValue => '看不到仓库';
+
+  @override
+  String get pullRequestRateLimitedValue => 'GitHub 限流';
+
+  @override
+  String get pullRequestCiFailing => '有检查失败';
+
+  @override
+  String get pullRequestCiRunning => '检查进行中';
+
+  @override
+  String get pullRequestCiPassing => '检查全部通过';
+
+  @override
+  String get pullRequestCiCancelled => '有检查被取消';
+
+  @override
+  String get pullRequestChecks => '检查';
+
+  @override
+  String pullRequestChecksFailed(int count) {
+    return '$count 项失败';
+  }
+
+  @override
+  String pullRequestChecksRunning(int count) {
+    return '$count 项进行中';
+  }
+
+  @override
+  String pullRequestChecksPassed(int count) {
+    return '$count 项通过';
+  }
+
+  @override
+  String pullRequestChecksCancelled(int count) {
+    return '$count 项取消';
+  }
+
+  @override
+  String pullRequestChecksSkipped(int count) {
+    return '$count 项跳过';
+  }
+
+  @override
+  String get pullRequestChecksNone => '这个提交没有检查';
+
+  @override
+  String get pullRequestChecksTruncated => '只列出了前 100 项';
+
+  @override
+  String pullRequestChecksShowRest(int count) {
+    return '其余 $count 项';
+  }
+
+  @override
+  String get pullRequestChecksHideRest => '收起';
+
+  @override
+  String get pullRequestReview => '评审';
+
+  @override
+  String get pullRequestReviewNone => '还没有人评审';
+
+  @override
+  String get pullRequestReviewWaiting => '等待评审';
+
+  @override
+  String get pullRequestMerge => '能否合并';
+
+  @override
+  String get pullRequestMergeReady => '可以合并';
+
+  @override
+  String get pullRequestMergeConflicts => '有冲突，要先解决';
+
+  @override
+  String get pullRequestMergeBlocked => '被分支保护拦着';
+
+  @override
+  String pullRequestMergeBehind(String base) {
+    return '落后于 $base';
+  }
+
+  @override
+  String get pullRequestMergeUnknown => 'GitHub 还在计算';
+
+  @override
+  String get pullRequestOpenOnGitHub => '在 GitHub 打开';
+
+  @override
+  String get pullRequestOpenFailed => '没能打开浏览器';
+
+  @override
+  String get pullRequestRefresh => '刷新';
+
+  @override
+  String get pullRequestStale => '暂时连不上 GitHub，下面是上次查到的。';
+
+  @override
+  String pullRequestRateLimited(String time) {
+    return '没登录时 GitHub 对同一网络每小时只给 60 次请求，$time 后恢复。登录后每小时 5000 次。';
+  }
+
+  @override
+  String pullRequestSignInNeeded(String repo) {
+    return '$repo 可能是私有仓库，登录 GitHub 后才能看到它的 PR 和检查。';
+  }
+
+  @override
+  String pullRequestNoAccess(String login, String repo) {
+    return 'GitHub 账号 @$login 看不到 $repo。组织的仓库可能要先在 GitHub 上批准这个应用，或者换一个有权限的账号。';
+  }
+
+  @override
+  String get pullRequestSignIn => '登录 GitHub';
+
+  @override
+  String get pullRequestSwitchAccount => '换个账号';
+
+  @override
+  String pullRequestSignedIn(String login) {
+    return '用 GitHub 账号 @$login 查询';
+  }
+
+  @override
+  String get pullRequestAnonymous => '没登录 GitHub：只能看公开仓库，GitHub 对同一网络每小时只给 60 次请求';
+
+  @override
+  String get pullRequestSignOut => '退出';
+
+  @override
+  String get pullRequestSignInTitle => '登录 GitHub 查看 PR';
+
+  @override
+  String get pullRequestSignInLead =>
+      '登录后能看私有仓库的 PR 和 CI。GitHub 的 repo 权限也包括写入，App 只用它读 PR、检查和评审；令牌只存在这台设备上，只发给 api.github.com。不用了可以在 GitHub 的「Settings › Applications」里撤销。';
 
   @override
   String get readListUpdating => '更新中 · 上次结果';
@@ -20575,6 +20862,21 @@ class L10nZh extends L10n {
   String get shellPanelNoPlugins => '这段对话还没有插件面板';
 
   @override
+  String shellPanelTokensUsed(String tokens) {
+    return '已用 $tokens tokens';
+  }
+
+  @override
+  String shellPanelMore(int count) {
+    return '还有 $count 个';
+  }
+
+  @override
+  String shellPanelTodosLeft(int count) {
+    return '还有 $count 项待办';
+  }
+
+  @override
   String get shellQuickPanel => '快捷入口';
 
   @override
@@ -20969,6 +21271,15 @@ class L10nZh extends L10n {
 
   @override
   String get starSettingsTitle => '给 DSH Go 点个 star';
+
+  @override
+  String get starMonthTitle => 'DSH Go 满月啦⁠~';
+
+  @override
+  String get starMonthBody => '公测一个月，DSH Go 发了 20 多个版本、加了超多新功能，而且一直免费开源。Star 越多，就有越多人能发现它——满月这天，能不能点一颗支持一下？';
+
+  @override
+  String get starMonthPlea => '已经有 3.5 万多位朋友点亮了星星，就差你这一颗啦⁠~ 一起助力 AI 普惠的梦想！';
 
   @override
   String get hubStartPage => '起始页';
@@ -28355,6 +28666,18 @@ class L10nZh extends L10n {
   String get wallpaperPlayHint => '减少动效时只显示第一帧';
 
   @override
+  String get wallpaperPlayVideo => '播放视频';
+
+  @override
+  String get wallpaperPlayVideoHint => '减少动效或轻量模式时只显示第一帧';
+
+  @override
+  String get wallpaperVolume => '视频声音';
+
+  @override
+  String get wallpaperReplaceMedia => '更换图片或视频';
+
+  @override
   String get wallpaperReplace => '更换图片';
 
   @override
@@ -28364,13 +28687,23 @@ class L10nZh extends L10n {
   String get wallpaperFooter => '用于首页、对话和抽屉。提亮在浅色模式、压暗在深色模式下各自生效。PNG、JPEG、WebP、GIF，15 MB 以内';
 
   @override
+  String get wallpaperFooterMedia =>
+      '用于首页、对话和抽屉。提亮在浅色模式、压暗在深色模式下各自生效。图片（PNG、JPEG、WebP、GIF）15 MB 以内，MP4 视频 30 MB 以内，循环播放，声音默认关闭';
+
+  @override
   String get wallpaperChanged => '壁纸已更换';
 
   @override
   String get wallpaperTooLarge => '图片超过 15 MB';
 
   @override
-  String get wallpaperUnsupported => '支持 PNG、JPEG 和 WebP';
+  String get wallpaperOverLimit => '文件超过 30 MB';
+
+  @override
+  String get wallpaperUnsupported => '支持 PNG、JPEG、WebP 和 GIF';
+
+  @override
+  String get wallpaperUnsupportedMedia => '支持 PNG、JPEG、WebP、GIF 和 MP4';
 
   @override
   String get wallpaperUnreadable => '无法读取这张图片';
@@ -28406,7 +28739,7 @@ class L10nZh extends L10n {
   String get wallpaperSampleTool => '查了 3 个天气来源';
 
   @override
-  String get searchKwWallpaper => '背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF';
+  String get searchKwWallpaper => '背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF,视频壁纸,MP4,壁纸声音';
 
   @override
   String get webTitle => 'DSH 网页版';

@@ -2,6 +2,126 @@
 
 每个版本先中文、后英文。发版时把对应版本的正文（不含版本标题）作为 Release 正文，见 `docs/release.md`。
 
+## 1.6.1 · 2026-12-01
+
+### 中文
+
+#### 修复
+
+- **启动动画播完自己进入 App。** 1.6.0 的启动动画播完后会停在最后一帧，要点一下屏幕才进去，现在播完就自动进入。设了视频壁纸也一样，开屏期间壁纸视频不播放、不出声，进入 App 后再开始播。
+
+#### 验证情况
+
+用完整的 App 在自动测试里走过冷启动，动画结束后会自己进入首页；尚未在真机上验证。
+
+### English
+
+#### Fixes
+
+- **The launch animation goes on into the app by itself.** In 1.6.0 it stopped on its last frame until the screen was tapped; now the app opens when it ends. A video wallpaper doesn't play or sound behind it and starts once the app is open.
+
+#### Testing
+
+A cold start through the whole app was run in automated tests and reaches the home page when the animation ends; not yet verified on a real device.
+
+## 1.6.0 · 2026-11-30
+
+### 中文
+
+DSH Go 公测满一个月啦！这一个月发了 20 多个版本，谢谢每一位用它、给它提意见的朋友。这是满月纪念版。
+
+#### 新功能
+
+- **满月纪念。** 更新后会弹一次感谢和求 Star 的小卡片（只弹一次，12 月 14 日后不再出现）。如果 DSH Go 帮到了你，欢迎去 GitHub 点一颗 Star，让更多人发现它。
+- **声音与触感。** 震动和界面音效重新做了一遍：发送、回复完成、等你确认、提问、出错、开关、长按、删除各有自己的震动节奏和提示音，回复输出时有轻微的纹理震动。Android 线性马达和 iPhone 的 Taptic 都用上了，跟随系统的触摸反馈和静音设置。设置 → 界面 → 声音与触感 可以分别关掉。
+- **小鲸鱼启动动画。** 默认启动画面换成一段约 4 秒的小动画：鲸尾跳进水里，座头鲸跃出、喷出水珠，最后 DSH Go 从水面冒出来。轻点屏幕随时跳过；开了「减少动画」时只显示静止图标。
+- **视频壁纸，启动视频带声音。** 可以选 30 MB 以内的 MP4 当壁纸（鸿蒙暂不支持），循环播放、默认静音，App 在后台时暂停；开了减少动效、轻量模式或关掉「播放视频」时只显示第一帧。自定义启动视频有声音的话可以打开「播放声音」，手机静音或振动时不响。
+- **从本地导入插件。** Android 上可以直接选一个 `npm pack` 打出来的 `.tgz` 插件包安装。
+
+#### 修复
+
+- **侧栏 PR 行认对分支。** 查遍 upstream、origin 和推送远端，开着的 PR 优先；同名分支上的旧 PR 不再挂上来。状态换成小图标，检查默认只列没通过的。
+- **鸿蒙。** 修复图像编解码库的构建配方。
+
+#### 验证情况
+
+这版改动大多只经过自动测试和编译检查，尚未逐项在真机上验证；震动和音效在不同手机上的手感、启动动画与各家系统启动画面的交接都还没在真机上逐一看过。
+
+### English
+
+DSH Go's public beta is one month old! Twenty-some releases in a month — thank you to everyone who used it and told us what to fix. This is the one-month release.
+
+#### New
+
+- **One month of DSH Go.** After updating, a small card says thanks and asks for a Star, once (it no longer comes after December 14). If DSH Go has helped you, a Star on GitHub helps more people find it.
+- **Sound and haptics.** Vibration and interface sounds, redone: sending, a finished reply, waiting for your approval, a question, an error, switches, long presses and deletes each have their own rhythm and sound, and replies get a light texture while they stream. Android linear motors and the iPhone's Taptic Engine are used, following the system's touch feedback and silent settings. Each can be turned off in Settings → Interface → Sound and haptics.
+- **A little whale at launch.** The default launch screen is now a short animation (about 4 seconds): the whale tail dives, a humpback leaps out and blows a droplet, and DSH Go rises from the water. Tap to skip; with reduced motion it is just the still icon.
+- **Video wallpapers, launch videos with sound.** An MP4 of up to 30 MB can be the wallpaper (not yet on HarmonyOS): it loops, starts muted and pauses while the app is in the background; with reduced motion, Lightweight mode or Play video off, only its first frame shows. A custom launch video with sound can play it with Play sound, never when the phone is silent or on vibrate.
+- **Plugins from local files.** On Android, a plugin packed with `npm pack` (`.tgz`) can be picked and installed directly.
+
+#### Fixes
+
+- **The side panel's PR row finds the right pull request.** It looks through upstream, origin and the push remote, prefers open ones, and no longer shows an old pull request of a reused branch name. Its states are small icons now, and checks list only the failing ones by default.
+- **HarmonyOS.** Fixed the build recipe of the image codec library.
+
+#### Testing
+
+Most of this version has only been checked by automated tests and builds and has not each been verified on a real device; how the haptics and sounds feel on different phones, and the hand-off from each system's launch screen to the animation, have not been looked at on real devices.
+
+## 1.5.0 · 2026-11-30
+
+### 中文
+
+#### 新功能
+
+- **右侧栏信息页重做。** 打开对话时，右侧栏「信息」最上面是能看、能改的基本信息：标题（点它重命名）、用时、步骤、改动文件、`tokens/秒` 和上下文占用，每个数字点进对话详情对应的页签；接着是工作区、模型、思考深度、权限、计划模式、Agent 预设、主机和 DSH 版本，模型、思考深度、权限和计划模式可以直接改。下面按需出现进度、后台任务和子代理。对话详情有后台任务时多一个「后台」页签，顶栏状态行也会写出还在跑的后台任务数。
+- **追踪工作区的 PR。** 工作区是 GitHub 仓库、当前分支有 PR 时，信息页多一行 PR：编号、CI 通过几项和评审结论，圆点标出 CI 状态；点开能在 GitHub 打开；开着的 PR 还列出每项检查（最多 100 项）、评审和能否合并。侧栏开着时自动刷新，每轮结束后马上再查。公开仓库不用登录；私有仓库可以在这一行登录 GitHub（需要 repo 权限，令牌只存在这台设备上，只发给 GitHub）。
+- **小屋里看聊天记录。** 记录可以半屏或全屏展开，她不离场（全屏时缩进左上角的圆窗）。完整模式下她的回复按聊天页的样式显示 Markdown、图片和交互组件，回合留下的文件在小屋里直接打开；可以按图片和文件、看屏吐槽筛选，也能搜索。
+- **看屏吐槽说完整。** App 外看屏陪伴时，悬浮气泡显示完整的吐槽，点开就是她说这句的那段对话，能接着回她。
+- **插件市场风险提示。** 第一次进插件市场时先说明第三方插件的风险，确认后再进入。
+
+#### 改进
+
+- **跨屏选字。** 长按选中文字后可以上下滚动，把手柄拖到屏幕边缘会继续滚动，长段落能一次选完；选区和手柄换成玻璃质感。
+- **内存和存储。** 内存紧张时释放机器人头像的静帧缓存，离开图片预览后放掉整图解码；首次安装和更新引擎时，运行时里整页的零不再占磁盘空间；朗读少一份整句拷贝。
+
+#### 修复
+
+- **立即发送。** 排队消息点「立即发送」会等主机真正空闲再发，不再出现旧任务停了、新消息却一直挂着。
+- **权限面板。** 本机非安全模式下，新对话的权限默认值显示正确，「设回工作区权限」的按钮也回来了。
+- **桌宠设置。** 冷启动后保留自定义的宠物大小和位置。
+- **看屏吐槽的记录。** 吐槽记在她说话时的那段对话里；悬浮聊天框的历史晚到时，不会冲掉你刚发的话。
+
+#### 验证情况
+
+这版改动大多只经过自动测试和编译检查，尚未逐项在真机上验证。PR 状态的 GitHub 查询用真实接口核对过（检查、合并状态与 `gh` 一致）；在手机上从工作区读分支到侧栏显示这一段还没在真机上走过。
+
+### English
+
+#### New
+
+- **The side panel's Info, redone.** With a conversation open, Info leads with the basics you can see and change: the title (tap to rename), time, steps, changed files, `tokens/sec` and context use, each figure opening its tab of chat details; then workspace, model, thinking depth, permissions, plan mode, agent preset, host and DSH version, where model, thinking depth, permissions and plan mode can be changed right there. Progress, background jobs and subagents follow when there are any. Chat details gain a Background tab when jobs exist, and the header's status line counts the jobs still running.
+- **Pull requests of the workspace.** When the workspace is a GitHub repository and its branch has a pull request, Info shows a PR row: its number, how many checks passed and the review, with a dot for CI. Tap it for Open on GitHub; an open one also lists each check (up to 100), the review and whether it can merge. It refreshes while the panel is open and right after each turn. Public repositories need no sign-in; for a private one, sign in to GitHub from that row (it asks for the repo scope; the token stays on the device and only goes to GitHub).
+- **Chat history in the companion room.** The history opens half or full screen while she stays on stage (in a round window at the top left when full). In full mode her replies render Markdown, images and interactive components as in chats, files a turn left open right there, and the history can be filtered to images and files or her screen comments, and searched.
+- **Whole screen comments.** When she watches the screen outside the app, the floating bubble shows the whole comment, and tapping it opens the conversation she said it in, so you can answer.
+- **A risk notice before the plugin market.** The first visit explains the risks of third-party plugins and goes on once you confirm.
+
+#### Improvements
+
+- **Selecting across screens.** After a long press, the selection survives scrolling, and dragging a handle to the edge keeps scrolling, so long passages can be selected in one go; the selection and its handles now look like glass.
+- **Memory and storage.** Under memory pressure the bots' still avatars are released, and leaving an image preview drops its full decoded image; installing or updating the engine no longer spends disk blocks on whole pages of zeros in the runtime; read-aloud makes one less copy of each sentence.
+
+#### Fixes
+
+- **Send now.** Send now on a queued message waits until the host is really idle, so the old task no longer stops while the new message hangs.
+- **Permissions panel.** On a local engine outside safe mode, new conversations show the right default permissions and the button to go back to the workspace's permissions is there again.
+- **Pet settings.** A custom pet size and position survive a cold start.
+- **Screen comments in the history.** A comment is recorded in the conversation she said it in, and history arriving late in the floating chat no longer wipes what you just sent.
+
+#### Testing
+
+Most of this version has only been checked by automated tests and builds and has not each been verified on a real device. The GitHub lookups behind the PR row were checked against the live API (checks and merge state match `gh`); the path from reading the workspace's branch to the row in the panel has not been walked on a phone.
+
 ## 1.4.1 · 2026-11-27
 
 ### 中文

@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../feel/feel.dart';
 import '../../../voice/live_words.dart';
 import '../../../l10n/l10n.dart';
 import '../../../speech/voice_cloud.dart';
@@ -415,7 +416,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (!_current(operation) || _engine != VoiceEngine.system || _switching || _phase != VoicePhase.starting) return;
-    HapticFeedback.lightImpact();
+    Feel.moment(Haptic.micOn, Cue.micOn);
     _setPhase(VoicePhase.listening);
   }
 
@@ -455,7 +456,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     unawaited(_startLive(operation));
-    HapticFeedback.lightImpact();
+    Feel.moment(Haptic.micOn, Cue.micOn);
     _setPhase(VoicePhase.listening);
     if (fallback) _say(VoiceMessage(appL10n.voiceFallbackStarted));
   }
@@ -475,7 +476,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (!_current(operation) || _phase != VoicePhase.starting) return;
     unawaited(_startLive(operation));
-    HapticFeedback.lightImpact();
+    Feel.moment(Haptic.micOn, Cue.micOn);
     _setPhase(VoicePhase.listening);
     if (_runMode == VoiceMode.auto) unawaited(_cloudNoticeOnce());
   }
@@ -585,7 +586,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> stop() async {
     if (_phase != VoicePhase.listening) return;
     final operation = _operation;
-    HapticFeedback.lightImpact();
+    Feel.moment(Haptic.micOff, Cue.micOff);
     _setPhase(VoicePhase.transcribing);
     _stopLive();
     if (_engine == VoiceEngine.system) {
@@ -667,6 +668,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> cancel() {
     if (_cancelling case final pending?) return pending;
     if (!active) return Future<void>.value();
+    if (_phase == VoicePhase.listening) Feel.moment(Haptic.micOff, Cue.micOff);
     _restoreDraft();
     final done = Future<void>.sync(bridge.cancel)
         .catchError((Object _) {

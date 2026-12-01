@@ -4022,6 +4022,17 @@ class L10nEn extends L10n {
   String get chatBackgroundTaskMessage => 'Background task message';
 
   @override
+  String chatHeaderJobs(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count background jobs',
+      one: '1 background job',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get chatDeclineQuestion => 'Skip';
 
   @override
@@ -5577,6 +5588,36 @@ class L10nEn extends L10n {
 
   @override
   String get companionLogOlder => 'Load earlier messages';
+
+  @override
+  String companionLogSteps(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count steps', one: '1 step');
+    return '$_temp0';
+  }
+
+  @override
+  String get companionLogFilterAll => 'All';
+
+  @override
+  String get companionLogFilterMedia => 'Images & files';
+
+  @override
+  String get companionLogFilterScreen => 'About your screen';
+
+  @override
+  String get companionLogSearch => 'Search messages';
+
+  @override
+  String get companionLogNoMatch => 'Nothing matches.';
+
+  @override
+  String get companionLogScreenTag => 'On screen';
+
+  @override
+  String get companionLogExpand => 'Expand the log';
+
+  @override
+  String get companionLogCollapse => 'Back to the room';
 
   @override
   String get companionMenuHistory => 'View chat history';
@@ -10720,6 +10761,45 @@ class L10nEn extends L10n {
   String get featuresPermissionResetDefault => 'Restore default';
 
   @override
+  String get feelSection => 'Sounds & haptics';
+
+  @override
+  String get feelHaptics => 'Haptic feedback';
+
+  @override
+  String get feelHapticsHint =>
+      'A light tap when you press or switch; done, waiting for your OK, a question and an error each have their own rhythm';
+
+  @override
+  String get feelStreamHaptics => 'Haptics while replying';
+
+  @override
+  String get feelStreamHapticsHint =>
+      'Felt as a reply comes in: words faintly, a new paragraph a little firmer, code crisper, a tap as each tool starts and returns';
+
+  @override
+  String get feelSounds => 'UI sounds';
+
+  @override
+  String get feelSoundsHint =>
+      'Short sounds when you send, when a reply finishes or you stop it, when something waits for your OK, for questions, errors, switches, long presses, voice and switching modes. Quiet while the phone is on silent';
+
+  @override
+  String get feelLaunchSound => 'Launch sound';
+
+  @override
+  String get feelLaunchSoundHint => 'A short sound with the launch screen when the app opens';
+
+  @override
+  String get searchKwFeelHaptics => 'vibration,vibrate,haptics,taptic,touch feedback';
+
+  @override
+  String get searchKwFeelSounds => 'sound,sounds,sound effects,chime,audio,silent';
+
+  @override
+  String get searchKwFeelLaunchSound => 'launch sound,startup sound,splash,launch screen,chime';
+
+  @override
   String get fileImageName => 'image';
 
   @override
@@ -11232,6 +11312,12 @@ class L10nEn extends L10n {
 
   @override
   String get hubTabSubagents => 'Subagents';
+
+  @override
+  String get hubTabJobs => 'Jobs';
+
+  @override
+  String get hubSessionJobs => 'Jobs';
 
   @override
   String get hubPlugins => 'Plugins';
@@ -12151,6 +12237,12 @@ class L10nEn extends L10n {
   String get launchBackdropBlack => 'Black';
 
   @override
+  String get launchSound => 'Play sound';
+
+  @override
+  String get launchSoundHint => 'The video\'s own sound; quiet when your phone is on silent or vibrate';
+
+  @override
   String get launchReplace => 'Replace picture or video';
 
   @override
@@ -12230,7 +12322,7 @@ class L10nEn extends L10n {
   String get iconShortcutFailed => 'Couldn’t add it. Try again later.';
 
   @override
-  String get searchKwLaunchScreen => 'splash,startup,launch animation,opening screen';
+  String get searchKwLaunchScreen => 'splash,startup,launch animation,opening screen,launch sound,launch video';
 
   @override
   String get searchKwIconShortcut => 'shortcut,custom icon,home screen picture';
@@ -12628,6 +12720,19 @@ class L10nEn extends L10n {
 
   @override
   String get localEnvTavernDetail => 'Bring DeepSeek chats over here too · nothing to install';
+
+  @override
+  String get marketDisclaimerTitle => 'Plugin marketplace risks and disclaimer';
+
+  @override
+  String get marketDisclaimerBody =>
+      'Third-party plugins are submitted and maintained by their developers. Being listed or passing automated checks is not an official DSH Go endorsement or a guarantee of security, privacy, or compatibility. External links, promotions, and paid services within plugins are not official DSH Go services.\n\nPlugins may connect to the internet, load remote content, or read, change, and transmit data within the permissions they run with. Before installing or updating, check the developer, source, permissions, and privacy information. Do not share passwords, API keys, or other sensitive information with untrusted plugins, or sign in or pay through unfamiliar links.\n\nThird-party developers are responsible for their plugins and services as required by law. This disclaimer does not limit your legal rights or exclude any liability DSH Go has under applicable law. If something looks wrong, disable the plugin and report its name, version, and what happened through the project’s feedback channels. Do not include keys or unredacted logs.';
+
+  @override
+  String get marketDisclaimerLeave => 'Not now';
+
+  @override
+  String get marketDisclaimerAccept => 'I’ve read this. Continue';
 
   @override
   String get marketSectionOfficial => 'Official';
@@ -16485,6 +16590,24 @@ class L10nEn extends L10n {
   String get pluginsSettingsReadOnly => 'This host’s settings are read-only';
 
   @override
+  String get pluginsImportLocal => 'Import from local file';
+
+  @override
+  String pluginsImportLocalConfirm(String name, String version) {
+    return 'Package: $name · Version: $version\n\nThe plugin code will run in the local engine on this phone.\n\nOnly install packages you trust.';
+  }
+
+  @override
+  String get pluginsImportLocalInvalid => 'Choose a .tgz DSH plugin made with npm pack.';
+
+  @override
+  String get pluginsImportLocalTooLarge =>
+      'Package too large: the archive can be up to 32 MB compressed and 128 MB unpacked.';
+
+  @override
+  String get pluginsImportLocalReadFailed => 'Couldn’t read or save the package. Select the file again.';
+
+  @override
   String get pluginsImportLocalOnly => 'Can only import to this phone';
 
   @override
@@ -18030,6 +18153,182 @@ class L10nEn extends L10n {
   String plugViewGalleryPicture(int index) {
     return 'Picture $index';
   }
+
+  @override
+  String get pullRequestRowTitle => 'PR';
+
+  @override
+  String get pullRequestDraft => 'Draft';
+
+  @override
+  String get pullRequestMerged => 'Merged';
+
+  @override
+  String get pullRequestClosed => 'Closed';
+
+  @override
+  String get pullRequestOpen => 'Open';
+
+  @override
+  String pullRequestChecksShort(int passed, int total) {
+    return 'CI $passed/$total';
+  }
+
+  @override
+  String get pullRequestConflicts => 'Conflicts';
+
+  @override
+  String get pullRequestChangesRequested => 'Changes requested';
+
+  @override
+  String get pullRequestApproved => 'Approved';
+
+  @override
+  String get pullRequestReviewRequired => 'Review required';
+
+  @override
+  String get pullRequestSignInValue => 'Sign in to see';
+
+  @override
+  String get pullRequestNoAccessValue => 'No access';
+
+  @override
+  String get pullRequestRateLimitedValue => 'GitHub rate limit';
+
+  @override
+  String get pullRequestCiFailing => 'Some checks failed';
+
+  @override
+  String get pullRequestCiRunning => 'Checks running';
+
+  @override
+  String get pullRequestCiPassing => 'All checks passed';
+
+  @override
+  String get pullRequestCiCancelled => 'A check was cancelled';
+
+  @override
+  String get pullRequestChecks => 'Checks';
+
+  @override
+  String pullRequestChecksFailed(int count) {
+    return '$count failed';
+  }
+
+  @override
+  String pullRequestChecksRunning(int count) {
+    return '$count running';
+  }
+
+  @override
+  String pullRequestChecksPassed(int count) {
+    return '$count passed';
+  }
+
+  @override
+  String pullRequestChecksCancelled(int count) {
+    return '$count cancelled';
+  }
+
+  @override
+  String pullRequestChecksSkipped(int count) {
+    return '$count skipped';
+  }
+
+  @override
+  String get pullRequestChecksNone => 'No checks on this commit';
+
+  @override
+  String get pullRequestChecksTruncated => 'Only the first 100 are listed';
+
+  @override
+  String pullRequestChecksShowRest(int count) {
+    return '$count more';
+  }
+
+  @override
+  String get pullRequestChecksHideRest => 'Show less';
+
+  @override
+  String get pullRequestReview => 'Review';
+
+  @override
+  String get pullRequestReviewNone => 'No reviews yet';
+
+  @override
+  String get pullRequestReviewWaiting => 'Waiting for review';
+
+  @override
+  String get pullRequestMerge => 'Merge';
+
+  @override
+  String get pullRequestMergeReady => 'Ready to merge';
+
+  @override
+  String get pullRequestMergeConflicts => 'Has conflicts to resolve';
+
+  @override
+  String get pullRequestMergeBlocked => 'Blocked by branch protection';
+
+  @override
+  String pullRequestMergeBehind(String base) {
+    return 'Behind $base';
+  }
+
+  @override
+  String get pullRequestMergeUnknown => 'GitHub is still checking';
+
+  @override
+  String get pullRequestOpenOnGitHub => 'Open on GitHub';
+
+  @override
+  String get pullRequestOpenFailed => 'Couldn\'t open the browser';
+
+  @override
+  String get pullRequestRefresh => 'Refresh';
+
+  @override
+  String get pullRequestStale => 'Can\'t reach GitHub right now. This is what it said last.';
+
+  @override
+  String pullRequestRateLimited(String time) {
+    return 'Without a sign-in, GitHub allows 60 requests an hour per network; more at $time. Signed in, it’s 5000 an hour.';
+  }
+
+  @override
+  String pullRequestSignInNeeded(String repo) {
+    return '$repo may be private. Sign in to GitHub to see its pull request and checks.';
+  }
+
+  @override
+  String pullRequestNoAccess(String login, String repo) {
+    return 'The GitHub account @$login can\'t see $repo. An organization may need to approve this app on GitHub first, or use an account with access.';
+  }
+
+  @override
+  String get pullRequestSignIn => 'Sign in to GitHub';
+
+  @override
+  String get pullRequestSwitchAccount => 'Use another account';
+
+  @override
+  String pullRequestSignedIn(String login) {
+    return 'Checked as @$login on GitHub';
+  }
+
+  @override
+  String get pullRequestAnonymous =>
+      'Not signed in to GitHub: public repositories only, and GitHub allows 60 requests an hour per network';
+
+  @override
+  String get pullRequestSignOut => 'Sign out';
+
+  @override
+  String get pullRequestSignInTitle => 'Sign in to GitHub for PRs';
+
+  @override
+  String get pullRequestSignInLead =>
+      'Signed in, private repositories\' pull requests and CI show too. GitHub\'s repo scope also allows writing; the app only uses it to read pull requests, checks and reviews. The token stays on this device and only goes to api.github.com. Revoke it any time in GitHub\'s Settings › Applications.';
 
   @override
   String get readListUpdating => 'Updating · previous results';
@@ -21764,6 +22063,23 @@ class L10nEn extends L10n {
   String get shellPanelNoPlugins => 'No plugin panels for this chat yet';
 
   @override
+  String shellPanelTokensUsed(String tokens) {
+    return '$tokens tokens used';
+  }
+
+  @override
+  String shellPanelMore(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count more', one: '1 more');
+    return '$_temp0';
+  }
+
+  @override
+  String shellPanelTodosLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count more to-dos', one: '1 more to-do');
+    return '$_temp0';
+  }
+
+  @override
   String get shellQuickPanel => 'Shortcuts';
 
   @override
@@ -22176,6 +22492,17 @@ class L10nEn extends L10n {
 
   @override
   String get starSettingsTitle => 'Star DSH Go on GitHub';
+
+  @override
+  String get starMonthTitle => 'DSH Go is one month old⁠~';
+
+  @override
+  String get starMonthBody =>
+      'In its first month of public beta, DSH Go shipped 20+ releases and loads of new features, and it’s still free and open source. The more Stars, the more people find it — on its one-month birthday, would you give it one?';
+
+  @override
+  String get starMonthPlea =>
+      'Over 35,000 people have starred it already — yours is the one missing⁠~ Help make AI for everyone!';
 
   @override
   String get hubStartPage => 'Start page';
@@ -29934,6 +30261,18 @@ class L10nEn extends L10n {
   String get wallpaperPlayHint => 'Shows the first frame when motion is reduced';
 
   @override
+  String get wallpaperPlayVideo => 'Play video';
+
+  @override
+  String get wallpaperPlayVideoHint => 'Shows the first frame when motion is reduced or in Lightweight mode';
+
+  @override
+  String get wallpaperVolume => 'Video sound';
+
+  @override
+  String get wallpaperReplaceMedia => 'Replace picture or video';
+
+  @override
   String get wallpaperReplace => 'Replace picture';
 
   @override
@@ -29944,13 +30283,23 @@ class L10nEn extends L10n {
       'Shown on home, in chats and in the drawer. Lighten applies in light mode, Dim in dark mode. PNG, JPEG, WebP or GIF, up to 15 MB.';
 
   @override
+  String get wallpaperFooterMedia =>
+      'Shown on home, in chats and in the drawer. Lighten applies in light mode, Dim in dark mode. Pictures (PNG, JPEG, WebP or GIF) up to 15 MB, MP4 videos up to 30 MB; a video loops, with its sound off unless you turn it up.';
+
+  @override
   String get wallpaperChanged => 'Wallpaper changed';
 
   @override
   String get wallpaperTooLarge => 'The picture is over 15 MB';
 
   @override
-  String get wallpaperUnsupported => 'Use a PNG, JPEG or WebP';
+  String get wallpaperOverLimit => 'The file is over 30 MB';
+
+  @override
+  String get wallpaperUnsupported => 'Use a PNG, JPEG, WebP or GIF';
+
+  @override
+  String get wallpaperUnsupportedMedia => 'Use a PNG, JPEG, WebP, GIF or MP4';
 
   @override
   String get wallpaperUnreadable => 'Couldn’t read this picture';
@@ -29988,7 +30337,7 @@ class L10nEn extends L10n {
 
   @override
   String get searchKwWallpaper =>
-      'background,background image,chat background,custom background,backdrop,blur,photo,animated,gif,live wallpaper';
+      'background,background image,chat background,custom background,backdrop,blur,photo,animated,gif,live wallpaper,video wallpaper,mp4,wallpaper sound';
 
   @override
   String get webTitle => 'DSH Web';
