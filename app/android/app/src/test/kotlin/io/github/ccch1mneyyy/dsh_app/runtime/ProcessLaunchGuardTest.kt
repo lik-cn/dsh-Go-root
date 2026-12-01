@@ -117,6 +117,8 @@ class ProcessLaunchGuardTest {
         // The explicit root channel's `su -c <fixed command>` (argv from RootCommands): also a
         // Java ProcessBuilder child, which closes inherited fds like DshProcess's launches.
         "app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/RootProcess.kt",
+        // Android Shell's root backend: su -c <fixed app_process command>, Java-owned like RootProcess.
+        "app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/shell/ShellRootBackend.kt",
         // Explicitly authorized Android Shell: Java-owned helper and its bounded child shell.
         "app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/shell/AndroidShellProcess.kt",
         // The bounded privileged logcat reader also uses Java's fd-closing launcher.
