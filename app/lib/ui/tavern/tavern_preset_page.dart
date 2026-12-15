@@ -1,5 +1,4 @@
-// 资源库 › 预设 › one preset (docs/design/roleplay-roadmap.md P0, engine T20):
-// its numbers (context, reply length, temperature), its prefill (the text a
+// 资源库 › 预设 › one preset: its numbers (context, reply length, temperature), its prefill (the text a
 // reply starts from, and whether it goes in the reply or the thinking), and
 // its prompts in the order they are sent: each opened to edit its text,
 // switched on or off, the order changed by dragging, as the engine edits them.
@@ -141,8 +140,8 @@ class TavernPresetPage extends ConsumerWidget {
     final numbers = TavernGeneration.of(raw);
     final prompts = tavernPresetPrompts(raw);
     void set(String key, Object value) => unawaited(tavern.updatePreset(presetId, {key: value}));
-    // The prefill (engine T20): extensions.dshgo.prefill's switch and target,
-    // and ST's own assistant_prefill text.
+    // Prefill: extensions.dshgo.prefill's switch and target, and ST's own
+    // assistant_prefill text.
     final prefill = switch (raw['extensions']) {
       {'dshgo': {'prefill': final Map<String, Object?> p}} => p,
       _ => const <String, Object?>{},
@@ -224,7 +223,7 @@ class TavernPresetPage extends ConsumerWidget {
             SettingsTile(
               key: const ValueKey('tavern-preset-prefill-text'),
               title: l10n.tavernPrefillText,
-              subtitle: prefillText.trim().isEmpty ? l10n.tavernPrefillTextEmpty : _line(prefillText),
+              subtitle: _line(prefillText, l10n.tavernPrefillTextEmpty),
               onTap: () => unawaited(editPrefill()),
             ),
             SettingsSegmentTile<bool>(
@@ -255,7 +254,7 @@ class TavernPresetPage extends ConsumerWidget {
                     title: prompt.name,
                     subtitle: [
                       if (prompt.inChat) l10n.tavernPromptPlace(prompt.depth),
-                      content.trim().isEmpty ? l10n.tavernPresetPromptEmpty : _line(content),
+                      _line(content, l10n.tavernPresetPromptEmpty),
                     ].join(' · '),
                     onTap: () => unawaited(showTavernPromptSheet(context, preset.name, presetId, prompt)),
                     trailing: Switch(
@@ -320,18 +319,27 @@ class TavernPresetPage extends ConsumerWidget {
   }
 }
 
-/// [text] as one short line: its first line, cut at about 40 characters.
-String _line(String text) {
-  // The first line found, not every line split out: a preset's prompts can
-  // run to many kilobytes each, and the page lists them all.
-  final start = text.trimLeft();
-  final end = start.indexOf('\n');
-  final first = (end < 0 ? start : start.substring(0, end)).trim();
-  return first.length > 40 ? '${first.substring(0, 40)}…' : first;
+/// The first nonblank line, trimmed to 40 visible characters.
+String _line(String text, String empty) {
+  final preview = StringBuffer();
+  var count = 0;
+  for (final character in text.characters) {
+    final value = count == 0 ? character.trimLeft() : character;
+    if (value.isEmpty) continue;
+    if (value.contains('\n')) break;
+    if (count < 40) {
+      preview.write(value);
+      count++;
+    } else if (value.trim().isNotEmpty) {
+      // Spaces before the line break do not warrant an ellipsis.
+      return '$preview…';
+    }
+  }
+  return count == 0 ? empty : preview.toString().trimRight();
 }
 
-/// One prompt as ST's prompt manager edits it (docs/design/roleplay-ui.md
-/// §9): its text (in the whole-page editor), who says it, and where it goes —
+/// One prompt as ST's prompt manager edits it (docs/design/roleplay.md):
+/// its text (in the whole-page editor), who says it, and where it goes —
 /// in the preset's order, or into the chat history at a depth. Each change is
 /// saved as it is made.
 Future<void> showTavernPromptSheet(
@@ -427,7 +435,7 @@ class _PromptSheetState extends ConsumerState<_PromptSheet> {
                 SettingsTile(
                   key: const ValueKey('tavern-prompt-content'),
                   title: l10n.tavernPromptContent,
-                  subtitle: _content.trim().isEmpty ? l10n.tavernPresetPromptEmpty : _line(_content),
+                  subtitle: _line(_content, l10n.tavernPresetPromptEmpty),
                   onTap: () => unawaited(_editContent()),
                 ),
                 SettingsSegmentTile<String>(
@@ -534,10 +542,7 @@ class _PresetOrderSheet extends ConsumerStatefulWidget {
 class _PresetOrderSheetState extends ConsumerState<_PresetOrderSheet> {
   late final List<TavernPresetPrompt> _rows = [...widget.prompts];
 
-  /// Saves run one after another, each with the whole order as it then was.
-  Future<void> _saving = Future.value();
-
-  void _move(int from, int to) {
+  Future<void> _move(int from, int to) async {
     setState(() {
       final moved = _rows.removeAt(from);
       _rows.insert(to.clamp(0, _rows.length), moved);
@@ -546,13 +551,12 @@ class _PresetOrderSheetState extends ConsumerState<_PresetOrderSheet> {
     final tavern = ref.read(tavernProvider);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final failed = context.l10n.commonSaveFailed;
-    _saving = _saving.then((_) async {
-      try {
-        await tavern.setPresetOrder(widget.presetId, ids);
-      } on Object {
-        messenger?.showBriefNotice(failed);
-      }
-    });
+    // The engine orders writes across all sheets. Submit this drop while it is current.
+    try {
+      await tavern.setPresetOrder(widget.presetId, ids);
+    } on Object {
+      messenger?.showBriefNotice(failed);
+    }
   }
 
   @override

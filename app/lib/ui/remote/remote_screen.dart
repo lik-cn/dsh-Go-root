@@ -11,6 +11,7 @@ import '../../runtime/runtime_state.dart';
 import '../../state/account_api.dart' show AccountProfile;
 import '../../state/app_info.dart';
 import '../../state/connection_state.dart';
+import '../../state/device_hub_state.dart';
 import '../../state/hosts_state.dart';
 import '../account/account_widgets.dart' show AccountAvatar;
 import '../common/app_dialog.dart';
@@ -22,6 +23,7 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../web/web_view_page.dart';
+import 'devices_page.dart';
 import 'host_key_dialog.dart';
 import 'host_status.dart';
 import 'link_progress.dart';
@@ -56,7 +58,9 @@ class _RemoteScreenState extends ConsumerState<RemoteScreen> {
     // was read (it is read once at start). Signed out: nothing to do. After
     // the first frame: providers can't change while the tree builds.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(ref.read(relayAccountProvider.notifier).refresh());
+      if (!mounted) return;
+      unawaited(ref.read(hostsProvider.notifier).ready);
+      unawaited(ref.read(relayAccountProvider.notifier).refresh());
     });
   }
 
@@ -134,6 +138,7 @@ class _RemoteScreenState extends ConsumerState<RemoteScreen> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final ssh = ref.watch(hostsProvider.select((s) => s.ssh));
+    final readFailed = ref.watch(hostsProvider.select((s) => s.readError != null));
     final active = ref.watch(activeHostProvider);
     final (signedIn, refreshing) = ref.watch(
       relayAccountProvider.select((a) => (a.value?.signedIn ?? false, a.value?.refreshing ?? false)),
@@ -159,6 +164,14 @@ class _RemoteScreenState extends ConsumerState<RemoteScreen> {
           title: l10n.remoteSshHosts,
           footer: Text(l10n.remoteSshRequirements),
           children: [
+            if (readFailed)
+              SettingsTile(
+                key: const ValueKey('retry-ssh-host-list'),
+                icon: AppIcons.refresh,
+                title: l10n.commonRetry,
+                subtitle: l10n.commonFailedTryAgain,
+                onTap: () => unawaited(ref.read(hostsProvider.notifier).ready),
+              ),
             for (final h in ssh)
               _SshRow(
                 config: h,
@@ -206,6 +219,14 @@ class _RemoteScreenState extends ConsumerState<RemoteScreen> {
               spot: Spots.remoteSessionBackup,
               onTap: () => push(const SessionBackupPage()),
             ),
+            if (ref.watch(deviceHubProvider).value != null)
+              SettingsTile(
+                icon: AppIcons.remoteHosts,
+                tinted: false,
+                title: l10n.devicesTitle,
+                subtitle: l10n.devicesEntryHint,
+                onTap: () => push(const DevicesPage()),
+              ),
             SettingsTile(
               icon: AppIcons.webConsole,
               tinted: false,

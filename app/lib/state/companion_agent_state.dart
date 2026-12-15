@@ -5,6 +5,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../companion/companion_agent.dart';
+import '../companion/companion_light.dart' show companionLightModel;
 import '../companion/companion_memory_worker.dart';
 import '../companion/companion_state.dart';
 import '../usage/usage_stats.dart';
@@ -15,6 +16,11 @@ import 'settings_state.dart';
 /// A mode or connection change does not create a second chat runtime. Windows
 /// attach to this owner; disposing a window does not dispose the provider.
 final companionAgentProvider = Provider<CompanionAgent>((ref) {
+  ref.listen(
+    settingsProvider.select((settings) => settings.companionLightModel),
+    (_, model) => companionLightModel = model,
+    fireImmediately: true,
+  );
   final agent = CompanionAgent(
     ref: ref,
     memoryTransport: () => ref.read(companionAgentMemoryTransportProvider),
@@ -50,6 +56,14 @@ final companionAgentMemoryTransportProvider = Provider<CompanionMemoryTransport>
     apiKey: () => ref.read(settingsProvider).apiKey,
     client: () => ref.read(companionLightClientProvider)(),
   );
+});
+
+/// The porch's text-only model route (her card, her visits): her own, so whatever model she talks
+/// with (a third-party one the engine serves included) works there too; the phone's DeepSeek
+/// route when she has no Host session. Throws CompanionHostError when there is neither.
+final companionSocialRouteProvider = Provider<Future<CompanionMemoryTransport> Function()>((ref) {
+  return () async =>
+      await ref.read(companionAgentProvider).auxiliaryRoute() ?? ref.read(companionAgentMemoryTransportProvider);
 });
 
 typedef CompanionAgentHost = ({HostRef host, DshClient? client});

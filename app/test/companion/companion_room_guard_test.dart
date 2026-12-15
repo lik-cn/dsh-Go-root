@@ -1,4 +1,4 @@
-// The room around a stage that left (docs/design/companion-floating.md,
+// The room around a stage that left (docs/design/companion.md,
 // 小屋接线): a dead renderer shows the failed screen, and 重试 there brings a
 // new stage, never the old one; without her pack there is nothing to retry;
 // a pack that can't be removed while something still reads it stays, and the
@@ -221,7 +221,7 @@ void main() {
     stageEvents!.onFailed('timeout');
     await settle(tester, rounds: 6);
     expect(find.text('她没能出来'), findsOneWidget);
-    expect(find.text('这台手机上加载失败了（timeout）。可以重新导入素材包再试一次。'), findsOneWidget);
+    expect(find.text('角色加载失败（timeout），试试重新导入素材包。'), findsOneWidget);
     expect(find.text('导入素材包'), findsOneWidget);
     expect(find.text('重试'), findsNothing);
     await close(tester);

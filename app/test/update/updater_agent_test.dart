@@ -1,6 +1,6 @@
 // The update check's User-Agent on the beta channel names the installed
 // build, `dsh-app-updater/0.9.9+10301000 (arm64-v8a)`, so the share host can
-// count versions and ABIs (docs/design/share-links.md §15). Nobody else gets
+// count versions and ABIs (docs/design/sharing.md). Nobody else gets
 // more than `dsh-app-updater`. Real sockets here: no binding in this file.
 
 import 'dart:io';
@@ -17,7 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support.dart';
 
 const _token = 'dshc_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG';
-const _feed = 'https://go.dshtui.com/beta/update.json';
+const _feed = 'https://go.chimneys.ai/beta/update.json';
 const _agent = 'dsh-app-updater/0.9.9+10301000 (arm64-v8a)';
 
 /// The share host's reading of it (services/share-worker/src/stats.ts).

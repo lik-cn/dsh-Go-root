@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -16,6 +17,7 @@ import '../../companion/companion_adapt.dart';
 import '../../companion/companion_moves.dart';
 import '../../companion/companion_pack.dart';
 import '../../companion/companion_server.dart';
+import '../../performance/performance_state.dart';
 import '../../pets/pet_pack_validator.dart' show pngIntact, pngSize;
 import '../../workshop/workshop_models.dart' show workshopPreviewBytes, workshopPreviewSide;
 import '../plugins/islands/island_platform.dart';
@@ -50,17 +52,21 @@ Map<String, String> companionStageQuery({
   double? quality,
   bool reduceMotion = false,
   bool bare = false,
+  bool customBackdrop = false,
+  bool lightweight = false,
 }) {
   // WebKit's GPU-process budget is separate from the phone's RAM.
   final small = totalMem > 0 ? totalMem < _bigTextureFromBytes : ios;
   final lowMemory = totalMem <= 0 || totalMem <= _lowMemoryBytes;
+  final lowGpu = (ios && lowMemory) || lightweight;
   return {
-    if (small) 'maxTexture': ios && lowMemory ? '1024' : '2048',
-    if (ios) 'antialias': '0',
-    if (ios && lowMemory) ...{'dpr': '1.5', 'gpuBudget': 'low'},
+    if (small || lightweight) 'maxTexture': ios && lowMemory ? '1024' : '2048',
+    if (ios || lightweight) 'antialias': '0',
+    if (lowGpu) ...{'dpr': '1.5', 'gpuBudget': 'low'},
     if (quality != null && quality >= 0.5 && quality < 1) 'quality': quality.toStringAsFixed(2),
     if (reduceMotion) 'reduceMotion': '1',
     if (bare) 'bare': '1',
+    if (customBackdrop && !bare) 'backdrop': 'custom',
   };
 }
 
@@ -134,6 +140,7 @@ class CompanionStage extends StatefulWidget {
     required this.controller,
     required this.events,
     this.bare = false,
+    this.customBackdrop = false,
     this.viewKey,
   });
 
@@ -144,6 +151,10 @@ class CompanionStage extends StatefulWidget {
   /// The model alone on a see-through page, without her room around it (the
   /// tavern's visual novel draws its own scene behind).
   final bool bare;
+
+  /// True when Flutter draws the user's chosen backdrop behind the WebView,
+  /// keeping her props and floating marks while hiding the built-in ocean scene.
+  final bool customBackdrop;
 
   /// Her room's own: the size and place the person pinches her to are kept
   /// under this key (her character) and come back next visit. Null elsewhere
@@ -172,6 +183,8 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
   AppLifecycleState? _lifecycle;
   bool _routeVisible = true;
   bool? _appliedPause;
+  bool _nativePaused = false;
+  bool? _loadedCustomBackdrop;
 
   bool get _cover => widget.events.onCover != null;
 
@@ -190,6 +203,15 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
   }
 
   @override
+  void didUpdateWidget(CompanionStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.customBackdrop != widget.customBackdrop && !widget.bare && !_cover && widget.controller._ready) {
+      _loadedCustomBackdrop = widget.customBackdrop;
+      widget.controller.command('backdrop', {'mode': widget.customBackdrop ? 'custom' : 'water'});
+    }
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Off only when a page covers the room whole (the memory page): a sheet or
@@ -198,17 +220,40 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
     _syncVisibility();
   }
 
+  bool get _lifecycleHidden => switch (_lifecycle) {
+    AppLifecycleState.hidden || AppLifecycleState.paused || AppLifecycleState.detached => true,
+    _ => false,
+  };
+
   void _syncVisibility() {
     if (!widget.controller._ready) return;
     final pause = !_routeVisible || (_lifecycle != null && _lifecycle != AppLifecycleState.resumed);
-    if (_appliedPause == pause) return;
-    _appliedPause = pause;
-    widget.controller.command(pause ? 'pause' : 'resume');
+    final nativePause = !_routeVisible || _lifecycleHidden;
+    if (!nativePause) _setNativePaused(false);
+    if (_appliedPause != pause) {
+      _appliedPause = pause;
+      widget.controller.command(pause ? 'pause' : 'resume');
+    }
+    if (nativePause) _setNativePaused(true);
+  }
+
+  void _setNativePaused(bool paused) {
+    if (_cover || _nativePaused == paused) return;
+    final id = _webId;
+    if (id == null) return;
+    _nativePaused = paused;
+    unawaited(paused ? IslandPlatform.instance.pause(id) : IslandPlatform.instance.resume(id));
   }
 
   Future<void> _start() async {
     final cover = _cover;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    var lightweight = false;
+    try {
+      lightweight = ProviderScope.containerOf(context, listen: false).read(performanceDefaultsProvider).lightweight;
+    } on StateError {
+      // Standalone widget tests without a ProviderScope keep the default budget.
+    }
     final generation = _generation;
     bool stale() => generation != _generation;
     // Before the pack under her changes she stops reading it. Never call the
@@ -236,12 +281,16 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
       if (stale()) return;
       final view = cover || widget.viewKey == null ? null : await _rememberedView(widget.viewKey!);
       if (stale()) return;
+      final loadedCustomBackdrop = widget.customBackdrop && !cover;
+      _loadedCustomBackdrop = loadedCustomBackdrop;
       final query = companionStageQuery(
         ios: defaultTargetPlatform == TargetPlatform.iOS,
         totalMem: device.totalMem,
         quality: quality,
         reduceMotion: reduceMotion || cover,
         bare: widget.bare || cover,
+        customBackdrop: loadedCustomBackdrop,
+        lightweight: lightweight || device.lowRam,
       );
       if (view != null) {
         query['viewZoom'] = '${view.zoom}';
@@ -259,7 +308,9 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
       final needsGuard = android || (cover && defaultTargetPlatform != TargetPlatform.iOS);
       if (cover && needsGuard) _webId = WebViewGuard.identifierOf(web);
       await web.setJavaScriptMode(JavaScriptMode.unrestricted);
-      await web.setBackgroundColor(widget.bare || cover ? const Color(0x00000000) : const Color(0xFF0D2F55));
+      // Keep the WebView surface transparent so switching between the built-in
+      // ocean scene and any custom Flutter backdrop happens seamlessly in place.
+      await web.setBackgroundColor(const Color(0x00000000));
       await web.setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (request) {
@@ -334,6 +385,7 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
   void _destroyWebView() {
     final id = _webId;
     _webId = null;
+    _nativePaused = false;
     // Never destroy the native view before Flutter has detached its widget.
     if (id != null) {
       final platform = IslandPlatform.instance;
@@ -386,6 +438,13 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
         widget.controller._ready = true;
         _appliedPause = null;
         _syncVisibility();
+        if (!widget.bare &&
+            !_cover &&
+            _loadedCustomBackdrop != null &&
+            widget.customBackdrop != _loadedCustomBackdrop) {
+          _loadedCustomBackdrop = widget.customBackdrop;
+          widget.controller.command('backdrop', {'mode': widget.customBackdrop ? 'custom' : 'water'});
+        }
         // What the model is first: its moves are kept by its fingerprint.
         if (CompanionProbe.fromJson(message['probe']) case final probe?) events.onProbe?.call(probe);
         events.onModel?.call(CompanionModelInfo.fromMessage(message));

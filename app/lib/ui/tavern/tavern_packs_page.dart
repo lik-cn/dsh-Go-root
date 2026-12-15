@@ -1,5 +1,4 @@
-// 玩法包 (STAGE3-APP-INTEGRATION §1, §3): the installed packs, one row per
-// pack with its versions behind it; import a .dshpack, and 全局启用 for the
+// 玩法包: the installed packs, one row per pack with its versions behind it; import a .dshpack, and 全局启用 for the
 // packs every chat uses. Installing never turns a pack on.
 
 import 'dart:async';
@@ -17,7 +16,7 @@ import '../features/feature_kit.dart' show QuietSpinner;
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
-import 'tavern_chat_files.dart' show tavernChatPickerProvider;
+import 'tavern_chat_files.dart' show pickTavernFiles;
 import 'tavern_pack_bindings_page.dart';
 import 'tavern_pack_page.dart';
 
@@ -36,7 +35,7 @@ class _TavernPacksPageState extends ConsumerState<TavernPacksPage> {
 
   Future<void> _import() async {
     final l10n = context.l10n;
-    final picked = await ref.read(tavernChatPickerProvider)();
+    final picked = await pickTavernFiles(context, ref);
     if (picked.isEmpty || !mounted) return;
     setState(() => _busy = true);
     TavernPackVersionRef? opened;

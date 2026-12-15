@@ -89,7 +89,7 @@ void main() {
       expect(text, contains('b 之后升级过'));
       expect(text, contains('重新启用：c'));
       expect(text, contains('设置恢复'));
-      expect(text, contains('不需要联网'));
+      expect(text, contains('无需联网'));
     });
   });
 
@@ -106,6 +106,22 @@ void main() {
       final m = FailureCardModel.of(startupFailure(recent: const []), lkgUseful: false);
       expect(m.primary, FailureAction.enterSafe);
       expect(m.body, '必需组件 agent-loop 没通过启动检查');
+    });
+
+    test('offers disableThirdParty on fatal failures only when third-party plugins are enabled', () {
+      final withPlugins = FailureCardModel.of(
+        startupFailure(recent: const []),
+        lkgUseful: false,
+        hasThirdPartyPlugins: true,
+      );
+      expect(withPlugins.secondary, contains(FailureAction.disableThirdParty));
+      expect(
+        FailureCardModel.of(startupFailure(safeMode: true), lkgUseful: false, hasThirdPartyPlugins: true).secondary,
+        isNot(contains(FailureAction.disableThirdParty)),
+      );
+      final description = SafeModeActions.describeDisableThirdParty(const ['dshmarket', 'save-token']);
+      expect(description, contains('dshmarket、save-token'));
+      expect(description, contains('不会卸载插件'));
     });
 
     test('killed by the system: restart, no safe mode', () {

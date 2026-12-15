@@ -152,9 +152,10 @@ void _retireCompanionAgentExchanges(List<CompanionAgentExchange> exchanges) {
 /// One physical request. Its caller reserves and settles the real receipt;
 /// cancellation always drains the first StreamIterator cancellation future.
 class CompanionAgentModelRequest {
-  CompanionAgentModelRequest(this.id);
+  CompanionAgentModelRequest(this.id, {this.lightModel});
 
   final String id;
+  final String? lightModel;
 
   /// The Host input already encoded and measured for this request, if any.
   CompanionAgentInput? hostInput;
@@ -168,6 +169,7 @@ class CompanionAgentModelRequest {
   bool uncertain = false;
   bool notSentProven = false;
   bool finalized = false;
+  bool emptyResponseCompleted = false;
   String text = '';
 
   Future<CompanionAgentMessage?> read({
@@ -188,6 +190,7 @@ class CompanionAgentModelRequest {
     final iterator = stream = StreamIterator(
       streamCompanionAgentReply(
         client: client,
+        model: lightModel,
         apiKey: apiKey,
         system: system,
         messages: messages,
@@ -243,9 +246,13 @@ class CompanionAgentModelRequest {
         },
         onUsage: (usage) {
           // Late receipts still belong to this captured physical request.
-          onUsage(usage);
-          final view = CompanionUsage.fromReceipt(usage);
-          onUsageSettled?.call(view.telemetry, partial: !view.complete);
+          try {
+            onUsage(usage);
+          } finally {
+            // A local receipt write failure does not change the observed model usage.
+            final view = CompanionUsage.fromReceipt(usage);
+            onUsageSettled?.call(CompanionUsage.normalizedTelemetry(usage) ?? view.telemetry, partial: !view.complete);
+          }
         },
       ),
     );
@@ -254,6 +261,7 @@ class CompanionAgentModelRequest {
       final result = await future;
       notSentProven = result.dispatched == false;
       if (!isCurrent() || abort.isAborted) return null;
+      emptyResponseCompleted = result.emptyResponseCompleted;
       final message = result.message;
       if (message == null) {
         throw CompanionHostError(

@@ -11,17 +11,20 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../common/expand_reveal.dart';
+import '../common/fluid_bits.dart';
 import '../common/smooth_size.dart';
 import '../fx/voice_glow/voice_beam.dart';
 import '../pets/pet_perch.dart';
 import '../settings/voice_settings_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'fullscreen_draft.dart';
 import 'voice/voice_controller.dart';
 import 'voice/voice_widgets.dart';
 import 'widgets/quote_chip.dart' show ClosingTrayChild;
@@ -35,13 +38,15 @@ const _lineHeight = 1.45;
 /// 圆角 28 = 键半径 20 + 8,圆键与胶囊两端同心;文字在 40 高里居中。
 /// 多行时键贴底,底边和侧边仍是 8。
 ///
-/// 语音([voice]):草稿为空时发送键是麦克风(和 ＋ 键同样的淡底圆);
+/// 语音([voice]):空输入框按住说、松手停;有草稿时麦克风移到发送键旁。
 /// 听写时 ＋ 换成 ✕(取消)、发送键换成主色的停止键,中间文字处显示
-/// 识别结果,停止键左边是音量条。四颗键始终同一位置、同一尺寸。
+/// 识别结果,停止键左边是音量条。
 class Composer extends StatefulWidget {
   const Composer({
     super.key,
     this.footer,
+    this.fullscreen = false,
+    this.onFullscreenChanged,
     this.keyboardInset = 0,
     required this.controller,
     required this.connected,
@@ -70,10 +75,14 @@ class Composer extends StatefulWidget {
     this.sendWhenEmpty = false,
     this.emptySendLabel,
     this.sendSound = true,
-  });
+  }) : assert(!fullscreen || onFullscreenChanged != null);
 
   final TextEditingController controller;
   final FocusNode? focusNode;
+
+  /// The main conversation can move its field out of the bottom dock.
+  final bool fullscreen;
+  final ValueChanged<bool>? onFullscreenChanged;
 
   /// The text field and its attached controls share this tap region.
   final Object groupId;
@@ -154,7 +163,8 @@ class Composer extends StatefulWidget {
 
   /// Shown beside the keys while the field is being typed in: the capsule opens into a
   /// rounded rectangle, the text on a line of its own and the keys and this in a row
-  /// below. It closes again when the keyboard goes. Null: the capsule stays as it is.
+  /// below. It closes again when the keyboard goes, unless the draft takes more than
+  /// one line between the keys. Null: the capsule stays as it is.
   final Widget? footer;
 
   /// The keyboard's height, from a page that still knows it: how [footer] tells the
@@ -174,6 +184,12 @@ class Composer extends StatefulWidget {
     return (available * 0.4 / line).floor().clamp(2, 6);
   }
 
+  /// Clears remembered editor focus before a [footer] sheet opens while the
+  /// keyboard is already down, so closing the sheet does not pop the keyboard
+  /// back up.
+  static void prepareFooterAction(BuildContext context) =>
+      context.findAncestorStateOfType<_ComposerState>()?._clearHiddenKeyboardFocus();
+
   @override
   State<Composer> createState() => _ComposerState();
 }
@@ -192,29 +208,118 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
 
   void _draftChanged() {
     _draftEmpty.value = widget.controller.text.trimLeft().isEmpty;
+    if (widget.footer != null && !_typing) _syncOpen(fromDraft: true);
   }
 
   // One value for everything that moves when the composer opens: the corners, the text's
   // width, the height, the keys and the footer's fade. One motion, not several in step.
   late final AnimationController _openController = AnimationController(vsync: this, duration: AppMotion.collapse);
-  late final Animation<double> _open = CurvedAnimation(parent: _openController, curve: AppMotion.collapseCurve);
+  late final CurvedAnimation _open = CurvedAnimation(parent: _openController, curve: AppMotion.collapseCurve);
+  late final CurvedAnimation _footerFade = CurvedAnimation(
+    parent: _open,
+    curve: const Interval(0.35, 1.0, curve: Curves.easeOut),
+    reverseCurve: const Interval(0.0, 0.55, curve: Curves.easeIn),
+  );
+  String? _lastModeLabel;
 
   /// The keyboard went down with the field still focused.
   bool _keyboardDown = false;
   double _keyboardPeak = 0;
 
-  void _syncOpen() {
-    if (!mounted || widget.footer == null) return;
-    // A page or sheet over it (the model sheet) takes the focus and the keyboard for a
-    // moment: they come back with it, and the composer waits as it is.
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
-    final open = (widget.focusNode?.hasFocus ?? false) && !_keyboardDown;
+  /// Width the field would have on one row, between the leading and trailing keys.
+  /// Updated by [_RenderComposerRows.performLayout]; cleared when [footer] is removed.
+  double? _restWidth;
+
+  /// Guards against queueing duplicate post-frame draft-wrap checks in one frame.
+  bool _measureScheduled = false;
+
+  /// Set when a draft or width update arrives mid-frame while a post-frame check
+  /// is already queued, so we re-measure once the new text has actually rendered.
+  bool _recheckAfterMeasure = false;
+
+  bool get _typing => (widget.focusNode?.hasFocus ?? false) && !_keyboardDown;
+
+  void _clearHiddenKeyboardFocus() {
+    if (_keyboardDown && (widget.focusNode?.hasFocus ?? false)) {
+      widget.focusNode!.unfocus();
+    }
+  }
+
+  void _applyOpen(bool open) {
     _openController.duration = AppMotion.of(context, AppMotion.collapse);
     if (open && _openController.status != AnimationStatus.forward && !_openController.isCompleted) {
       unawaited(_openController.forward());
     } else if (!open && _openController.status != AnimationStatus.reverse && !_openController.isDismissed) {
       unawaited(_openController.reverse());
     }
+  }
+
+  /// Whether the draft wraps past one line if laid out at the collapsed single-row width.
+  /// Must run post-frame so `RenderEditable` already holds the latest text and inline chips.
+  bool _draftWrapsOnOneRow() {
+    final rest = _restWidth;
+    if (rest == null || rest <= 0 || widget.maxLines <= 1) return false;
+    final box = _fieldKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached) return false;
+    final line = MediaQuery.textScalerOf(context).scale(_fontSize) * _lineHeight;
+    final textPad = math.max(4.0, (_keySize - line) / 2);
+    final singleLine = line + 2 * textPad;
+    final height = box.getDryLayout(BoxConstraints.tightFor(width: rest)).height;
+    return height > singleLine + line * 0.5;
+  }
+
+  void _scheduleMeasure({bool fromDraft = false}) {
+    if (_measureScheduled) {
+      final phase = WidgetsBinding.instance.schedulerPhase;
+      if (phase == SchedulerPhase.postFrameCallbacks || (fromDraft && phase == SchedulerPhase.persistentCallbacks)) {
+        _recheckAfterMeasure = true;
+      }
+      return;
+    }
+    _measureScheduled = true;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        _measureScheduled = false;
+        if (_recheckAfterMeasure) {
+          _recheckAfterMeasure = false;
+          _scheduleMeasure();
+          return;
+        }
+        _syncOpen(canMeasure: true);
+      })
+      ..ensureVisualUpdate();
+  }
+
+  void _onRestWidthChanged(double width) {
+    final prev = _restWidth;
+    _restWidth = width;
+    if (prev != null && (width - prev).abs() <= 0.5) return;
+    if (!_typing && widget.controller.text.isNotEmpty) _scheduleMeasure();
+  }
+
+  void _syncOpen({bool canMeasure = false, bool fromDraft = false}) {
+    if (!mounted || widget.footer == null || widget.fullscreen) return;
+    // A page or sheet over it (the model sheet) takes the focus and the keyboard for a
+    // moment: they come back with it, and the composer waits as it is.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (_typing) {
+      _applyOpen(true);
+      return;
+    }
+    final text = widget.controller.text;
+    if (text.isEmpty) {
+      _applyOpen(false);
+      return;
+    }
+    if (widget.maxLines > 1 && text.contains('\n')) {
+      _applyOpen(true);
+      return;
+    }
+    if (!canMeasure) {
+      _scheduleMeasure(fromDraft: fromDraft);
+      return;
+    }
+    _applyOpen(_draftWrapsOnOneRow());
   }
 
   void _focusChanged() {
@@ -239,7 +344,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncOpen());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncOpen(canMeasure: true));
   }
 
   void _send() {
@@ -267,6 +372,12 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     }
     final keys = HardwareKeyboard.instance;
     final key = event.logicalKey;
+    // Enter is always for editing here. Esc closes instead of stopping the turn.
+    if (widget.fullscreen) {
+      if (key != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+      if (event is KeyDownEvent) widget.onFullscreenChanged!(false);
+      return KeyEventResult.handled;
+    }
     if (key != LogicalKeyboardKey.escape) _lastEscape = null;
     final sendEnter =
         keys.isControlPressed ||
@@ -314,6 +425,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
       _draftChanged();
     }
     if (oldWidget.sessionReady != widget.sessionReady ||
+        oldWidget.fullscreen != widget.fullscreen ||
         oldWidget.connected != widget.connected ||
         oldWidget.running != widget.running ||
         oldWidget.controller != widget.controller ||
@@ -327,8 +439,19 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
       widget.focusNode?.addListener(_focusChanged);
     }
     if (oldWidget.keyboardInset != widget.keyboardInset) _keyboardMoved(oldWidget.keyboardInset);
-    if ((oldWidget.footer == null) != (widget.footer == null)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _syncOpen());
+    if (oldWidget.fullscreen != widget.fullscreen) {
+      // Resizing a long draft changes the visible lines without a selection event.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !widget.controller.selection.isValid) return;
+        final editor = widget.focusNode?.context?.findAncestorStateOfType<EditableTextState>();
+        editor?.bringIntoView(widget.controller.selection.extent);
+      });
+    }
+    if ((oldWidget.footer == null) != (widget.footer == null) || (oldWidget.fullscreen && !widget.fullscreen)) {
+      if (widget.footer == null) _restWidth = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncOpen(canMeasure: true));
+    } else if (oldWidget.maxLines != widget.maxLines && widget.footer != null && !_typing) {
+      _scheduleMeasure();
     }
     if (oldWidget.voice != widget.voice) {
       if (oldWidget.voice?.onMessage == _voiceMessage) {
@@ -343,6 +466,8 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     widget.controller.removeListener(_draftChanged);
     _draftEmpty.dispose();
     widget.focusNode?.removeListener(_focusChanged);
+    _footerFade.dispose();
+    _open.dispose();
     _openController.dispose();
     if (widget.voice?.onMessage == _voiceMessage) {
       widget.voice?.onMessage = null;
@@ -372,12 +497,12 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
       );
   }
 
-  void _startVoice() {
+  void _startVoice({bool hold = false}) {
     final voice = widget.voice;
     if (voice == null) return;
     // Dictation shows the text in the field; the keyboard only covers it.
     (widget.focusNode ?? FocusManager.instance.primaryFocus)?.unfocus();
-    voice.start();
+    unawaited(voice.start(hold: hold));
   }
 
   @override
@@ -406,11 +531,13 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
           // Its surrounding controls only need the draft's empty/nonempty edge.
           listenable: Listenable.merge([_draftEmpty, ?voice]),
           builder: (context, _) {
+            final fullscreen = widget.fullscreen;
             final phase = voice?.phase ?? VoicePhase.idle;
             final dictating = phase == VoicePhase.listening || phase == VoicePhase.transcribing;
             final empty = _draftEmpty.value && !widget.hasAttachments;
             final showStop = widget.running && empty && !dictating;
-            final showMic = !dictating && !showStop && empty && !widget.busy && (voice?.available ?? false);
+            final micAvailable = !dictating && !showStop && !widget.busy && (voice?.available ?? false);
+            final showMic = micAvailable && empty;
             final enabled =
                 !widget.busy && widget.connected && widget.sessionReady && (showStop || !empty || widget.sendWhenEmpty);
             final emptySend = empty && widget.sendWhenEmpty && !showStop && !showMic && !dictating;
@@ -450,6 +577,8 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                 (showStop && widget.stopping) ||
                 phase == VoicePhase.transcribing ||
                 phase == VoicePhase.starting;
+            // Keep the same recognizer until release, even after partial text arrives.
+            final holdTarget = voice?.holding == true || (_draftEmpty.value && micAvailable && !keyBusy);
 
             final leadingKey = leading == null
                 ? null
@@ -472,45 +601,59 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
               child: Focus(
                 canRequestFocus: false,
                 skipTraversal: true,
-                onKeyEvent: widget.onKeyEvent,
-                child: TextField(
-                  groupId: widget.groupId,
-                  controller: widget.controller,
-                  focusNode: widget.focusNode,
-                  contentInsertionConfiguration: switch (widget.onContentInserted) {
-                    final onInserted? => ContentInsertionConfiguration(
-                      onContentInserted: onInserted,
-                      allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+                onKeyEvent: fullscreen ? null : widget.onKeyEvent,
+                child: VoicePressTarget(
+                  onStart: holdTarget && !fullscreen ? () => _startVoice(hold: true) : null,
+                  onEnd: (interrupted) => voice?.releaseHold(interrupted: interrupted),
+                  child: TextField(
+                    groupId: widget.groupId,
+                    controller: widget.controller,
+                    focusNode: widget.focusNode,
+                    contentInsertionConfiguration: switch (widget.onContentInserted) {
+                      final onInserted? => ContentInsertionConfiguration(
+                        onContentInserted: onInserted,
+                        allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+                      ),
+                      null => null,
+                    },
+                    readOnly: dictating || phase == VoicePhase.starting,
+                    expands: fullscreen,
+                    minLines: fullscreen ? null : 1,
+                    maxLines: fullscreen ? null : widget.maxLines,
+                    textAlignVertical: fullscreen ? TextAlignVertical.top : null,
+                    keyboardType: TextInputType.multiline,
+                    textInputAction: TextInputAction.newline,
+                    textCapitalization: TextCapitalization.sentences,
+                    style: textStyle,
+                    cursorColor: theme.colorScheme.primary,
+                    decoration: InputDecoration(
+                      hintText: fullscreen ? l10n.chatComposerHint : hint,
+                      hintMaxLines: 1,
+                      hintStyle: theme.textTheme.bodyLarge?.copyWith(
+                        fontSize: _fontSize,
+                        color: dsh.textTertiary,
+                        height: 1.45,
+                      ),
+                      filled: false,
+                      isDense: true,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      contentPadding: EdgeInsets.symmetric(vertical: textPad),
                     ),
-                    null => null,
-                  },
-                  readOnly: dictating || phase == VoicePhase.starting,
-                  minLines: 1,
-                  maxLines: widget.maxLines,
-                  keyboardType: TextInputType.multiline,
-                  textInputAction: TextInputAction.newline,
-                  textCapitalization: TextCapitalization.sentences,
-                  style: textStyle,
-                  cursorColor: theme.colorScheme.primary,
-                  decoration: InputDecoration(
-                    hintText: hint,
-                    hintMaxLines: 1,
-                    hintStyle: theme.textTheme.bodyLarge?.copyWith(
-                      fontSize: _fontSize,
-                      color: dsh.textTertiary,
-                      height: 1.45,
-                    ),
-                    filled: false,
-                    isDense: true,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    disabledBorder: InputBorder.none,
-                    contentPadding: EdgeInsets.symmetric(vertical: textPad),
                   ),
                 ),
               ),
             );
+            if (fullscreen) {
+              // Reparent the keyed editor in this frame: no second input connection or draft.
+              return FullscreenDraft(
+                groupId: widget.groupId,
+                onDone: () => widget.onFullscreenChanged!(false),
+                child: field,
+              );
+            }
             final sendKey = _SendButton(
               mode: mode,
               busy: keyBusy,
@@ -536,6 +679,36 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
               },
             );
             final footer = widget.footer;
+            final accessorySlot = SmoothSize(
+              duration: AppMotion.of(context, AppMotion.quick),
+              curve: AppMotion.std,
+              alignment: AlignmentDirectional.centerEnd,
+              child: AnimatedSwitcher(
+                duration: AppMotion.of(context, AppMotion.quick),
+                switchInCurve: AppMotion.std,
+                switchOutCurve: AppMotion.std,
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
+                  child: ScaleTransition(scale: Tween(begin: 0.9, end: 1.0).animate(anim), child: child),
+                ),
+                child: accessory == null
+                    ? const SizedBox.shrink(key: ValueKey('none'))
+                    : Padding(
+                        key: ValueKey(dictating ? 'voice-wave' : 'accessory'),
+                        padding: EdgeInsets.only(right: footer == null ? 2 : _keyGap),
+                        child: accessory,
+                      ),
+              ),
+            );
+            final actions = <Widget>[
+              accessorySlot,
+              if (micAvailable && !empty && !keyBusy)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: _keyGap),
+                  child: _SendButton(mode: _KeyMode.mic, busy: false, enabled: true, onTap: _startVoice),
+                ),
+              sendKey,
+            ];
             final row = footer == null
                 ? Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
@@ -543,12 +716,12 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                       if (leadingKey != null) ...[leadingKey, const SizedBox(width: 8)],
                       Expanded(child: field),
                       const SizedBox(width: 8),
-                      if (accessory != null) ...[accessory, const SizedBox(width: 2)],
-                      sendKey,
+                      ...actions,
                     ],
                   )
                 : _ComposerRows(
                     open: _open,
+                    onRestWidthChanged: _onRestWidthChanged,
                     // A new line grows the glass here: opening is its own motion, with no
                     // second one chasing it.
                     text: SmoothSize(
@@ -558,34 +731,42 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                       child: field,
                     ),
                     leading: leadingKey ?? const SizedBox.shrink(),
-                    footer: FadeTransition(opacity: _open, child: footer),
+                    footer: dictating
+                        ? const SizedBox.shrink()
+                        : FadeTransition(
+                            opacity: _footerFade,
+                            child: Listener(
+                              behavior: HitTestBehavior.translucent,
+                              onPointerDown: (_) => _clearHiddenKeyboardFocus(),
+                              child: footer,
+                            ),
+                          ),
                     // Exactly a key tall, whatever sits beside the key: the row's height is
                     // what keeps the gaps around it even.
                     trailing: SizedBox(
                       height: _keySize,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (accessory != null) ...[accessory, const SizedBox(width: _keyGap)],
-                          sendKey,
-                        ],
-                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: actions),
                     ),
                   );
+            if (widget.modeLabel case final label?) _lastModeLabel = label;
             // The tray unfolds above the text and folds away again: the
             // glass grows and shrinks, the text row never jumps.
             final content = Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (widget.modeLabel case final label?)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(_keyGap, 2, _keyGap, _keyGap),
-                    child: Text(
-                      label,
-                      style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                    ),
-                  ),
+                ExpandReveal(
+                  open: widget.modeLabel != null,
+                  child: _lastModeLabel == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.fromLTRB(_keyGap, 2, _keyGap, _keyGap),
+                          child: Text(
+                            _lastModeLabel!,
+                            style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                          ),
+                        ),
+                ),
                 ExpandReveal(
                   open: widget.tray != null,
                   child: Padding(
@@ -610,6 +791,15 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
               padding: EdgeInsets.fromLTRB(leading == null ? 18 : _keyGap, _keyGap, _keyGap, _keyGap),
               child: content,
             );
+            final closedBeamRadius = themeStyle.pack == null ? AppShape.xl : themeStyle.composerRadius;
+            final openedBeamRadius = themeStyle.pack == null ? AppShape.lg : themeStyle.scaleRadius(AppShape.lg);
+            Widget buildVoiceBeam(double radius) => VoiceBeam(
+              active: dictating,
+              level: voice!.level,
+              levelScale: voice.engine == VoiceEngine.system ? VoiceLevelScale.linear : VoiceLevelScale.playback,
+              borderRadius: radius,
+              child: const SizedBox.expand(),
+            );
             // Dictating: the pet steps away from the voice controls, and a soft light
             // (Libraries.dev Voice) rises from the glass's bottom edge with the voice,
             // under the text and keys.
@@ -621,15 +811,13 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                       children: [
                         Positioned.fill(
                           child: IgnorePointer(
-                            child: VoiceBeam(
-                              active: dictating,
-                              level: voice.level,
-                              levelScale: voice.engine == VoiceEngine.system
-                                  ? VoiceLevelScale.linear
-                                  : VoiceLevelScale.playback,
-                              borderRadius: widget.footer != null && _open.value > 0.5 ? AppShape.lg : AppShape.xl,
-                              child: const SizedBox.expand(),
-                            ),
+                            child: footer == null
+                                ? buildVoiceBeam(closedBeamRadius)
+                                : AnimatedBuilder(
+                                    animation: _open,
+                                    builder: (_, _) =>
+                                        buildVoiceBeam(ui.lerpDouble(closedBeamRadius, openedBeamRadius, _open.value)!),
+                                  ),
                           ),
                         ),
                         padded,
@@ -660,9 +848,7 @@ class _ComposerGlass extends StatelessWidget {
     final closedRadius = themeStyle.pack == null
         ? AppShape.radiusXl
         : BorderRadius.all(Radius.circular(themeStyle.composerRadius));
-    final openedRadius = themeStyle.pack == null
-        ? _opened
-        : themeStyle.scaledBorderRadius(AppShape.lg);
+    final openedRadius = themeStyle.pack == null ? _opened : themeStyle.scaledBorderRadius(AppShape.lg);
     final scheme = Theme.of(context).colorScheme;
     final GlassStyle? variantStyle = switch (themeStyle.components.composerStyle) {
       ThemeComposerStyle.floatingGlass => null,
@@ -692,12 +878,7 @@ class _ComposerGlass extends StatelessWidget {
             hairline: border,
           );
     if (open == null) {
-      return GlassSurface(
-        tier: GlassTier.chrome,
-        style: overrideStyle,
-        borderRadius: closedRadius,
-        child: child,
-      );
+      return GlassSurface(tier: GlassTier.chrome, style: overrideStyle, borderRadius: closedRadius, child: child);
     }
     return AnimatedBuilder(
       animation: open,
@@ -724,6 +905,7 @@ class _ComposerGlass extends StatelessWidget {
 class _ComposerRows extends MultiChildRenderObjectWidget {
   _ComposerRows({
     required this.open,
+    this.onRestWidthChanged,
     required Widget text,
     required Widget leading,
     required Widget footer,
@@ -731,12 +913,17 @@ class _ComposerRows extends MultiChildRenderObjectWidget {
   }) : super(children: [text, leading, footer, trailing]);
 
   final Animation<double> open;
+  final ValueChanged<double>? onRestWidthChanged;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderComposerRows(open);
+  RenderObject createRenderObject(BuildContext context) => _RenderComposerRows(open, onRestWidthChanged);
 
   @override
-  void updateRenderObject(BuildContext context, _RenderComposerRows renderObject) => renderObject.open = open;
+  void updateRenderObject(BuildContext context, _RenderComposerRows renderObject) {
+    renderObject
+      ..open = open
+      ..onRestWidthChanged = onRestWidthChanged;
+  }
 }
 
 class _ComposerRowsParentData extends ContainerBoxParentData<RenderBox> {}
@@ -745,7 +932,9 @@ class _RenderComposerRows extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _ComposerRowsParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _ComposerRowsParentData> {
-  _RenderComposerRows(this._open);
+  _RenderComposerRows(this._open, this.onRestWidthChanged);
+
+  ValueChanged<double>? onRestWidthChanged;
 
   /// Beside the text, on one row.
   static const _gap = 8.0;
@@ -788,8 +977,11 @@ class _RenderComposerRows extends RenderBox
   /// The footer answers and is read out once it is mostly there.
   bool get _footerLive => _open.value > 0.5;
 
+  double _restWidth(double width, double leading, double trailing) =>
+      math.max(0.0, width - (leading > 0 ? leading + _gap : 0) - _gap - trailing);
+
   double _textWidth(double width, double leading, double trailing) {
-    final rest = width - (leading > 0 ? leading + _gap : 0) - _gap - trailing;
+    final rest = _restWidth(width, leading, trailing);
     return math.max(0.0, ui.lerpDouble(rest, width - 2 * _inset, _open.value)!);
   }
 
@@ -817,6 +1009,7 @@ class _RenderComposerRows extends RenderBox
   void performLayout() {
     size = _measure(constraints, ChildLayoutHelper.layoutChild);
     final [text, leading, footer, trailing] = getChildrenAsList();
+    onRestWidthChanged?.call(_restWidth(size.width, leading.size.width, trailing.size.width));
     final t = _open.value;
     void place(RenderBox child, double x, double y) =>
         (child.parentData! as _ComposerRowsParentData).offset = Offset(x, y);
@@ -998,11 +1191,16 @@ class _SendButtonState extends State<_SendButton> {
               transitionBuilder: (child, anim) =>
                   fluid ? _FluidKeySwap(animation: anim, child: child) : ScaleTransition(scale: anim, child: child),
               child: widget.busy
-                  ? Padding(
-                      key: const ValueKey('busy'),
-                      padding: const EdgeInsets.all(11),
-                      child: CircularProgressIndicator(strokeWidth: 2, color: fg),
-                    )
+                  ? fluid
+                        ? Center(
+                            key: const ValueKey('busy'),
+                            child: QuietArc(size: 16, color: fg),
+                          )
+                        : Padding(
+                            key: const ValueKey('busy'),
+                            padding: const EdgeInsets.all(11),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: fg),
+                          )
                   : Icon(icon, key: ValueKey(mode), size: size, color: fg),
             ),
           ),

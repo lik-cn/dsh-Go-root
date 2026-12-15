@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:cryptography/dart.dart';
-import 'package:dsh_remote/dsh_remote.dart' show SessionImportResult, SessionTransferData;
+import 'package:dsh_remote/dsh_remote.dart' show RemoteRpcException, SessionImportResult, SessionTransferData;
 
 import '../secret_store.dart';
 
@@ -107,6 +107,7 @@ class BackupRestore {
     required this.batchId,
     required this.requestId,
     this.sessionId,
+    this.partialSessionId,
     this.workspaceAttached,
   });
 
@@ -117,6 +118,7 @@ class BackupRestore {
     batchId: json['batchId'] as String,
     requestId: json['requestId'] as String,
     sessionId: json['sessionId'] as String?,
+    partialSessionId: json['partialSessionId'] as String?,
     workspaceAttached: json['workspaceAttached'] as bool?,
   );
 
@@ -126,8 +128,28 @@ class BackupRestore {
   final String batchId;
   final String requestId;
   final String? sessionId;
+
+  /// The Host created a session, but its history still needs manual verification.
+  final String? partialSessionId;
   final bool? workspaceAttached;
   bool get pending => sessionId == null;
+
+  BackupRestore? partialFailure(Object error) {
+    if (error case RemoteRpcException(
+      code: 'SESSION_TRANSFER_WRITE_FAILED',
+      details: {'sessionId': final String id},
+    ) when id.trim().isNotEmpty) {
+      return BackupRestore(
+        backupId: backupId,
+        target: target,
+        workspaceId: workspaceId,
+        batchId: batchId,
+        requestId: requestId,
+        partialSessionId: id,
+      );
+    }
+    return null;
+  }
 
   BackupRestore completed(SessionImportResult result) => BackupRestore(
     backupId: backupId,
@@ -146,6 +168,7 @@ class BackupRestore {
     'batchId': batchId,
     'requestId': requestId,
     'sessionId': sessionId,
+    if (partialSessionId != null) 'partialSessionId': partialSessionId,
     'workspaceAttached': workspaceAttached,
   };
 }
@@ -168,17 +191,25 @@ class SessionBackupStore {
     await directory.create(recursive: true);
     const keyName = 'session_backup.v1.key';
     var encoded = await secrets.read(keyName);
+    final catalog = File('${directory.path}/catalog.enc');
+    Uint8List? catalogBytes;
+    try {
+      catalogBytes = await catalog.readAsBytes();
+    } on PathNotFoundException catch (error) {
+      final code = error.osError?.errorCode;
+      if (code != 2 && (!Platform.isWindows || code != 3)) rethrow;
+      if (await FileSystemEntity.type(catalog.path) != FileSystemEntityType.notFound) rethrow;
+    }
     if (encoded == null) {
       // Do not replace a lost key and make existing backups look empty.
-      if (await File('${directory.path}/catalog.enc').exists()) throw StateError('BACKUP_KEY_MISSING');
+      if (catalogBytes != null) throw StateError('BACKUP_KEY_MISSING');
       final key = await DartAesGcm.with256bits().newSecretKey();
       encoded = base64Encode(await key.extractBytes());
       await secrets.write(keyName, encoded);
     }
     final store = SessionBackupStore._(directory, SecretKey(base64Decode(encoded)));
-    final catalog = File('${directory.path}/catalog.enc');
-    if (await catalog.exists()) {
-      final json = jsonDecode(utf8.decode(await store._decrypt(await catalog.readAsBytes()))) as Map<String, dynamic>;
+    if (catalogBytes != null) {
+      final json = jsonDecode(utf8.decode(await store._decrypt(catalogBytes))) as Map<String, dynamic>;
       if (json['version'] != 1) throw const FormatException('BACKUP_FORMAT_UNSUPPORTED');
       store._backups = (json['backups'] as List).map((e) => SessionBackup.fromJson(e as Map<String, dynamic>)).toList();
       store._restores = (json['restores'] as List)
@@ -195,8 +226,21 @@ class SessionBackupStore {
   Future<void> _writeEncrypted(String name, List<int> bytes) async {
     final box = await _aes.encrypt(bytes, secretKey: _key);
     final temporary = File('${directory.path}/$name.tmp');
-    await temporary.writeAsBytes(box.concatenation(), flush: true);
-    await temporary.rename('${directory.path}/$name');
+    try {
+      await temporary.writeAsBytes(box.concatenation(), flush: true);
+      await temporary.rename('${directory.path}/$name');
+    } catch (_) {
+      await _deleteUncommitted(temporary);
+      rethrow;
+    }
+  }
+
+  Future<void> _deleteUncommitted(File file) async {
+    try {
+      await file.delete();
+    } on FileSystemException {
+      // Keep the original write failure when cleanup is also refused.
+    }
   }
 
   Future<void> _save(List<SessionBackup> backups, List<BackupRestore> restores) async {
@@ -215,8 +259,16 @@ class SessionBackupStore {
   }
 
   Future<void> add(SessionBackup backup, SessionTransferData data) async {
+    final blob = File('${directory.path}/${backup.id}.enc');
+    final existed = await blob.exists();
     await _writeEncrypted('${backup.id}.enc', data.gzipBytes);
-    await _save([backup, ..._backups], _restores);
+    try {
+      await _save([backup, ..._backups], _restores);
+    } catch (_) {
+      // Only this newly created payload is waiting for its first catalog entry.
+      if (!existed) await _deleteUncommitted(blob);
+      rethrow;
+    }
   }
 
   Future<SessionTransferData> read(SessionBackup backup) async => SessionTransferData(

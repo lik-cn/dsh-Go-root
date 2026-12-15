@@ -27,9 +27,9 @@ class SpeechChannelContract(unittest.TestCase):
         # unresolved iOS capabilities remain visible there until implemented.
         exceptions = {
             'dsh/attachment-files', 'dsh/authorized-workspaces', 'dsh/dynamic_color', 'dsh/media_video',
-            'dsh/paste', 'dsh/phone/preview', 'dsh/picture_shortcut',
+            'dsh/paste', 'dsh/phone/preview', 'dsh/phone/operator', 'dsh/picture_shortcut',
             'dsh/secrets', 'dsh/streaming_asr', 'dsh/update', 'dsh/web-files', 'dsh/companion_reminders', 'dsh/companion_maps', 'dsh/companion_embeddings',
-            'dsh/companion/always_on', 'dsh/companion_screen/state', 'dsh/companion',
+            'dsh/companion/always_on', 'dsh/companion_screen/state', 'dsh/companion', 'dsh/phone/trace',
         }
         self.assertFalse(dart_channels - ios_channels - exceptions,
                          sorted(dart_channels - ios_channels - exceptions))
@@ -56,6 +56,20 @@ class SpeechChannelContract(unittest.TestCase):
         self.assertIn("invokeMethod<String>('saveVideoFile'", dart)
         native = swift.split('private final class MediaChannel', 1)[1].split('// MARK: - dsh/notify', 1)[0]
         self.assertIn('case "saveVideoFile":', native)
+
+    def test_ios_phone_link_methods_match_swift_handler(self):
+        dart = (ROOT / 'app/lib/phone/ios_phone_link.dart').read_text()
+        swift = (ROOT / 'app/ios/Runner/IOSPhoneLink.swift').read_text()
+        dart_methods = set(re.findall(r"(?:_call|invokeMapMethod(?:<[^>]+>)?)\('([A-Za-z]+)'", dart))
+        handler = swift.split('private func handle(', 1)[1].split('default: reply(FlutterMethodNotImplemented)', 1)[0]
+        ios_methods = {
+            name
+            for line in handler.splitlines()
+            if line.lstrip().startswith('case ')
+            for name in re.findall(r'"([A-Za-z]+)"', line)
+        }
+        self.assertTrue({'status', 'checkConnection', 'downloadDDI', 'mountDDI'} <= dart_methods)
+        self.assertFalse(dart_methods - ios_methods, sorted(dart_methods - ios_methods))
 
 
 class IOSProjectSourceContract(unittest.TestCase):

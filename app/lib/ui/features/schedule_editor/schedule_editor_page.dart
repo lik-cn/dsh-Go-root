@@ -230,7 +230,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
     return {
       if (title.isEmpty) _F.title: context.l10n.featuresNameRequired,
       if (_prompt.text.trim().isEmpty) _F.prompt: context.l10n.featuresInstructionRequired,
-      if (!_customRule) _F.timing: ?draft.validate(_now),
+      if (!_customRule && (!_isEdit || draft != _initial)) _F.timing: ?draft.validate(_now),
     };
   }
 
@@ -349,7 +349,13 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
       }
       setState(() => _formError = scheduleUpdateError(result.code));
     } on Object catch (e) {
-      if (_currentSave(authorization)) setState(() => _formError = context.l10n.featuresScheduleSaveError(_short(e)));
+      if (!_currentSave(authorization)) return;
+      final unavailable = task.usesTargetProtocol && client.isOptionalEndpointAbsent(e, 'schedule/edit');
+      setState(() {
+        _formError = unavailable
+            ? context.l10n.remoteWorkspaceErrUnsupported
+            : context.l10n.featuresScheduleSaveError(_short(e));
+      });
     }
   }
 
@@ -485,7 +491,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
               draft: draft,
               deviceZone: device,
               now: _now,
-              anchor: _isEdit && draft == _initial && widget.task!.kind == 'every' ? widget.task!.scheduledAt : null,
+              anchor: _isEdit && draft == _initial ? widget.task!.scheduledAt : null,
             ),
           ),
         if (!_isEdit) _placeSection(),
@@ -901,7 +907,7 @@ class SchedulePreview extends StatelessWidget {
   final String deviceZone;
   final DateTime now;
 
-  /// Committed target of an unchanged fixed-rate rule.
+  /// Committed target of an unchanged one-shot or fixed-rate rule.
   final DateTime? anchor;
 
   @override
@@ -909,7 +915,7 @@ class SchedulePreview extends StatelessWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
-    final error = draft.validate(now);
+    final error = draft.kind == RepeatKind.once && anchor != null ? null : draft.validate(now);
     final runs = error == null ? draft.nextRuns(now, anchor: anchor) : const <DateTime>[];
     final foreign = draft.kind != RepeatKind.interval && draft.timeZone != deviceZone;
     final title = [

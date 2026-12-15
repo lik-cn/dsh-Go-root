@@ -11,6 +11,7 @@ import '../../../l10n/l10n.dart';
 import '../../common/expand_reveal.dart';
 import '../../common/fluid_bits.dart';
 import '../../common/smooth_size.dart';
+import '../../common/text_shimmer.dart';
 import '../../common/tool_glyph.dart';
 import '../../fx/orbs/thinking_orb.dart';
 import '../../plugins/view/plugin_view.dart' show DshUiParsed, PluginToolCard;
@@ -166,6 +167,7 @@ class _ToolRowState extends State<ToolRow> {
     // the header shows stay the same: keep the header; a tap reaches this build's
     // callback through [_tapHeader].
     if (_header?.heading != heading) _header = _ToolHeader(heading: heading, onTap: _tapHeader);
+    final inlineImages = widget.card == ToolCardPlacement.inline && v.hasInlineImagePreview;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -182,12 +184,17 @@ class _ToolRowState extends State<ToolRow> {
               // 那一行不再画卡片(卡片在外面)。
               final parse? when widget.card == ToolCardPlacement.inline => PluginToolCard(
                 parse: parse,
-                fallback: ToolDetail(view: v),
+                fallback: ToolDetail(view: v, showImages: !inlineImages),
               ),
-              _ => ToolDetail(view: v),
+              _ => ToolDetail(view: v, showImages: !inlineImages),
             },
           ),
         ),
+        if (inlineImages)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 4),
+            child: ToolImages(view: v, inline: true),
+          ),
         if (widget.card == ToolCardPlacement.inline && v.questionReplies.isNotEmpty)
           QuestionReplyCard(replies: v.questionReplies),
         if (pending != null)
@@ -252,7 +259,7 @@ class _ToolHeader extends StatelessWidget {
           children: [
             if (blocked) const _LockGlyph() else ToolGlyph(name: name, size: StreamRow.lead),
             const SizedBox(width: StreamRow.gap),
-            Text(verb, style: StreamRow.label(context)),
+            TextShimmer(verb, style: StreamRow.label(context), active: trail.kind == 'spinner', exclusive: true),
             if (summary.isNotEmpty) ...[
               const StreamDot(),
               Expanded(
@@ -427,22 +434,26 @@ class _StatusTrail extends StatelessWidget {
 /// 工具详情:参数 + 结果,铺在代码井里。按工具类型选渲染:
 /// read 行号、edit/write diff、write 新文件代码、bash ANSI 输出。
 class ToolDetail extends StatelessWidget {
-  const ToolDetail({super.key, required this.view});
+  const ToolDetail({super.key, required this.view, this.showImages = true});
 
   final ToolView view;
+  final bool showImages;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
+    final hasWallpaper = DshSurfaces.maybeOf(context)?.hasWallpaper ?? false;
+    final wellBg = hasWallpaper ? dsh.codeWellBg.withValues(alpha: 0.72) : dsh.codeWellBg;
+    final wellBorder = hasWallpaper ? dsh.codeWellBorder.withValues(alpha: 0.55) : dsh.codeWellBorder;
     final item = view.item;
     final monoStyle = AppType.monoSmall(color: dsh.codeWellFg);
 
     final sections = <Widget>[];
     void section(String title, Widget body) {
       if (sections.isNotEmpty) {
-        sections.add(Divider(height: 1, thickness: 0.5, color: dsh.codeWellBorder));
+        sections.add(Divider(height: 1, thickness: 0.5, color: wellBorder));
       }
       sections.add(
         Padding(
@@ -562,33 +573,35 @@ class ToolDetail extends StatelessWidget {
         );
       } else {
         // Images belong to the result: under its text, or in its place.
-        final text = view.resultText.trimRight();
-        final images = view.hasImages
+        final text = view.shownResultText.trimRight();
+        final images = showImages && view.hasImages
             ? Padding(
                 padding: EdgeInsets.fromLTRB(12, text.isEmpty ? 4 : 0, 12, 12),
                 child: ToolImages(view: view),
               )
             : null;
-        imagesShown = images != null;
-        section(
-          resultTitle,
-          text.isEmpty
-              ? images ??
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                      child: Text(
-                        l10n.chatNoOutput,
-                        style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
-                      ),
-                    )
-              : images == null
-              ? textWell(resultTitle, text, ansi: true)
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [textWell(resultTitle, text, ansi: true), images],
-                ),
-        );
+        imagesShown = images != null || !showImages;
+        if (text.isNotEmpty || images != null || !view.hasImages) {
+          section(
+            resultTitle,
+            text.isEmpty
+                ? images ??
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                        child: Text(
+                          l10n.chatNoOutput,
+                          style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
+                        ),
+                      )
+                : images == null
+                ? textWell(resultTitle, text, ansi: true)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [textWell(resultTitle, text, ansi: true), images],
+                  ),
+          );
+        }
       }
     } else if (item.status == ToolStatus.denied) {
       section(
@@ -596,6 +609,39 @@ class ToolDetail extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
           child: Text(l10n.chatToolDeclined, style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary)),
+        ),
+      );
+    }
+
+    if (view.searchIncomplete) {
+      sections.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: dsh.warningContainer.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 7, 12, 7),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: Icon(AppIcons.warning, size: 14, color: dsh.warning),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      l10n.chatSearchIncomplete,
+                      style: theme.textTheme.bodySmall?.copyWith(color: dsh.warning, height: 1.4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       );
     }
@@ -624,10 +670,10 @@ class ToolDetail extends StatelessWidget {
 
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: dsh.codeWellBg,
+        color: wellBg,
         shape: RoundedSuperellipseBorder(
           borderRadius: AppShape.radiusMd,
-          side: BorderSide(color: dsh.codeWellBorder, width: 0.5),
+          side: BorderSide(color: wellBorder, width: 0.5),
         ),
       ),
       child: Squircle.clip(
@@ -720,32 +766,48 @@ class _ToolGroupState extends State<ToolGroup> {
     final shown = tools.where((tool) => _liveKeys.contains(tool.key) || _active(tool)).toList();
     final summary = summarizeTools(tools);
     final failed = summary.failed;
+    final stripImages = _expanded ? const <ToolImageRef>[] : collectToolImageRefs(tools);
 
     void toggle() => setState(() => _expanded = !_expanded);
-    final header = Semantics(
-      button: true,
-      expanded: _expanded,
-      label: failed > 0 ? l10n.chatToolFailures(summary.label, failed) : summary.label,
-      excludeSemantics: true,
+    final header = StreamRowFrame(
       onTap: toggle,
-      child: StreamRowFrame(
-        onTap: toggle,
-        child: Row(
-          children: [
-            ToolGlyph(name: _leadingTool(tools), size: StreamRow.lead),
-            const SizedBox(width: StreamRow.gap),
-            Expanded(
-              child: Text(summary.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: StreamRow.label(context)),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              expanded: _expanded,
+              label: failed > 0 ? l10n.chatToolFailures(summary.label, failed) : summary.label,
+              excludeSemantics: true,
+              onTap: toggle,
+              child: Row(
+                children: [
+                  ToolGlyph(name: _leadingTool(tools), size: StreamRow.lead),
+                  const SizedBox(width: StreamRow.gap),
+                  Expanded(
+                    child: Text(
+                      summary.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: StreamRow.label(context),
+                    ),
+                  ),
+                  if (failed > 0) ...[
+                    const SizedBox(width: 8),
+                    Icon(AppIcons.failed, size: 14, color: dsh.danger),
+                    Text('$failed', style: AppType.tabular(AppType.monoLabel(color: dsh.danger))),
+                  ],
+                ],
+              ),
             ),
-            if (failed > 0) ...[
-              const SizedBox(width: 8),
-              Icon(AppIcons.failed, size: 14, color: dsh.danger),
-              Text('$failed', style: AppType.tabular(AppType.monoLabel(color: dsh.danger))),
-            ],
-            const SizedBox(width: 4),
-            StreamChevron(open: _expanded),
+          ),
+          if (stripImages.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            ToolImageStrip(images: stripImages),
           ],
-        ),
+          const SizedBox(width: 4),
+          ExcludeSemantics(child: StreamChevron(open: _expanded)),
+        ],
       ),
     );
 

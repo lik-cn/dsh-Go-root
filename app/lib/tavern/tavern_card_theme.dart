@@ -1,4 +1,4 @@
-// A card's own look (docs/design/roleplay-ui.md §10, extensions.dshgo.theme):
+// A card's own look (docs/design/roleplay.md, extensions.dshgo.theme):
 // its accent, the layout it reads best in, its characters' name colours and
 // its background, read leniently from the raw JSON. It reaches only the story
 // (transcript, stage, picture); the app's shell keeps its own look. Its fonts
@@ -158,17 +158,22 @@ Color? tavernCssColor(Object? value) {
   }
   final fn = RegExp(r'^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+%?)\s*)?\)$').firstMatch(s);
   if (fn == null) return null;
-  int channel(String v) => double.parse(v).round().clamp(0, 255);
+  int? channel(String v) {
+    final n = double.tryParse(v);
+    return n != null && n.isFinite ? n.clamp(0, 255).round() : null;
+  }
+
+  final red = channel(fn.group(1)!);
+  final green = channel(fn.group(2)!);
+  final blue = channel(fn.group(3)!);
+  if (red == null || green == null || blue == null) return null;
   var alpha = 1.0;
   if (fn.group(4) case final String a) {
-    alpha = a.endsWith('%') ? double.parse(a.substring(0, a.length - 1)) / 100 : double.parse(a);
+    final n = double.tryParse(a.endsWith('%') ? a.substring(0, a.length - 1) : a);
+    if (n == null || !n.isFinite) return null;
+    alpha = a.endsWith('%') ? n / 100 : n;
   }
-  return Color.fromARGB(
-    (alpha.clamp(0, 1) * 255).round(),
-    channel(fn.group(1)!),
-    channel(fn.group(2)!),
-    channel(fn.group(3)!),
-  );
+  return Color.fromARGB((alpha.clamp(0, 1) * 255).round(), red, green, blue);
 }
 
 /// The card's look for a chat with [characterId]; null when there is none,

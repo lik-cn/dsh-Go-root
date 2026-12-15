@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { WorkshopArchive, inflate, nameAlias, strictJson } from '../src/workshop-archive';
 import { validatePack, validatePet } from '../src/workshop-pack';
 import { validatePng } from '../src/workshop-png';
-import { chunk, companion, metaFor, pet, petManifest, png, zip } from './workshop-fixtures';
+import { BASE_META, chunk, companion, metaFor, pet, petManifest, png, zip } from './workshop-fixtures';
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../../../app/test/pets/fixtures/${name}.json`, import.meta.url), 'utf8'));
 const accepted = (f: () => unknown) => { try { f(); return true; } catch { return false; } };
 
@@ -116,6 +116,28 @@ it('validates theme packs, referenced PNGs/fonts, and rejects undeclared extras'
   ]);
   expect(() => validatePack(unknownKey, metaFor(unknownKey, { kind: 'theme' }), 6)).toThrow('theme_schema');
 });
+it.each([
+  { name: 'root image without a public preview', prefix: '', preview: false },
+  { name: 'root image shared with the public preview', prefix: '', preview: true },
+  { name: 'wrapped image distinct from the root public preview', prefix: 'sample/', preview: true },
+])('counts each theme archive member once: $name', ({ prefix, preview }) => {
+  const manifest = Buffer.from(JSON.stringify({
+    schema: 1, id: BASE_META.id, name: 'Synthetic theme', author: BASE_META.author,
+    license: BASE_META.license, source: BASE_META.source,
+    surfaces: { backdropImage: 'preview.png' },
+  }));
+  const members: [string, Uint8Array][] = [
+    [prefix + 'theme.json', manifest], [prefix + 'preview.png', png(2, 2)],
+  ];
+  if (prefix && preview) members.push(['preview.png', png(1, 1)]);
+  const bytes = zip(members);
+  expect(validatePack(bytes, metaFor(bytes, {
+    kind: 'theme', previewSource: preview ? 'theme-preview' : undefined,
+  }), 6)).toMatchObject({
+    files: members.length,
+    expandedBytes: members.reduce((sum, [, data]) => sum + data.length, 0),
+  });
+});
 it('accepts the theme seam fields and rejects out-of-range values, unknown enums and mislabelled images', () => {
   const base = { schema: 1, id: 'sample', name: 'Seams', author: 'Synthetic author', license: 'CC0-1.0', source: 'https://example.org/synthetic' };
   const gifOf = (screen: number, frame: number) => Buffer.concat([Buffer.from('GIF89a'), Buffer.from([screen & 255, screen >> 8, screen & 255, screen >> 8, 0, 0, 0,
@@ -140,8 +162,16 @@ it('accepts the theme seam fields and rejects out-of-range values, unknown enums
     emptyState: { heroStyle: 'seal', heroGlyph: '😀a文b', heroScale: 1.4, greeting: { zh: '见字如面' }, subtitle: { zh: '慢慢写', en: 'Take your time' } },
   }, [['rain.gif', gif], ['bot.webp', webp], ['me.png', png(4, 4)]])()).toMatchObject({ files: 4 });
 
+  expect(theme({
+    surfaces: { preset: 'elevated', backdropGradient: 'radial', pattern: 'waves' },
+    shapes: { bubbleMaxWidth: 0.75 },
+    components: { userBubbleStyle: 'gradient', assistantStyle: 'glass', turnDivider: 'fade' },
+  })()).toMatchObject({ files: 1 });
+  expect(theme({ surfaces: { pattern: 'cross', backdropGradient: 'diagonal' } })()).toMatchObject({ files: 1 });
+
   for (const bad of [
     { surfaces: { patternScale: 3.5 } }, { surfaces: { pattern: 'stripes' } }, { surfaces: { backdropBlur: 41 } },
+    { surfaces: { backdropGradient: 'conic' } }, { shapes: { bubbleMaxWidth: 0.5 } }, { shapes: { bubbleMaxWidth: 0.95 } },
     { typography: { headingWeight: 650 } }, { shapes: { bubbleRadius: 37 } }, { components: { bulletStyle: 'star' } },
     { components: { userLabel: { zh: '字'.repeat(17) } } }, { components: { userLabel: { ja: 'わたし' } } }, { components: { composerHint: {} } },
     { emptyState: { heroStyle: 'seal' } }, { emptyState: { heroGlyph: '一二三四五' } }, { emptyState: { heroScale: 0.5 } },

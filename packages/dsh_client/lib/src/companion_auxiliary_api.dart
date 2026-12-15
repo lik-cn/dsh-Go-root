@@ -206,27 +206,34 @@ class CompanionAuxiliaryResult {
 /// Failure, truncation or cancellation can retain a receipt without granting
 /// an executable message. Thinking and replay metadata never enter [text].
 class DshCompanionAgentResult extends CompanionAuxiliaryResult {
-  DshCompanionAgentResult._(CompanionAuxiliaryResult receipt, {required Map<String, Object?>? message})
-    : message = message,
-      super._(
-        text: message == null
-            ? receipt.text
-            : (message['content']! as List<Map<String, Object?>>)
-                  .where((block) => block['type'] == 'text')
-                  .map((block) => block['text'] as String)
-                  .join(''),
-        terminal: receipt.terminal,
-        complete: receipt.complete,
-        dispatched: receipt.dispatched,
-        hostDispatchAtMs: receipt.hostDispatchAtMs,
-        httpStatus: receipt.httpStatus,
-        errorCode: receipt.errorCode,
-        usage: receipt.usage,
-      );
+  DshCompanionAgentResult._(
+    CompanionAuxiliaryResult receipt, {
+    required Map<String, Object?>? message,
+    required this.emptyResponseCompleted,
+  }) : message = message,
+       super._(
+         text: message == null
+             ? receipt.text
+             : (message['content']! as List<Map<String, Object?>>)
+                   .where((block) => block['type'] == 'text')
+                   .map((block) => block['text'] as String)
+                   .join(''),
+         terminal: receipt.terminal,
+         complete: receipt.complete,
+         dispatched: receipt.dispatched,
+         hostDispatchAtMs: receipt.hostDispatchAtMs,
+         httpStatus: receipt.httpStatus,
+         errorCode: receipt.errorCode,
+         usage: receipt.usage,
+       );
 
   /// Anthropic-shaped content and stopReason with the actual Host source.
   /// This becomes non-null only after the matching successful finish settles.
   final Map<String, Object?>? message;
+
+  /// The provider explicitly completed an empty response on this Agent call.
+  /// Its dispatch and usage evidence are reported separately.
+  final bool emptyResponseCompleted;
 }
 
 /// An exchange failure, as distinct from a complete but invalid model answer.
@@ -505,7 +512,11 @@ extension CompanionAuxiliaryApi on DshClient {
       observation: receipt,
     );
     // onSent/onUsage can retire the owner while the final receipt settles.
-    return DshCompanionAgentResult._(result, message: abort.isAborted ? null : receipt.message);
+    return DshCompanionAgentResult._(
+      result,
+      message: abort.isAborted ? null : receipt.message,
+      emptyResponseCompleted: !abort.isAborted && receipt.emptyResponseCompleted,
+    );
   }
 
   /// One image attempt on the captured route. Failure, cancellation or unknown
@@ -609,8 +620,13 @@ Future<CompanionAuxiliaryResult> _postAuxiliary(
     );
     if (response.statusCode != 200) {
       final bytes = await _boundedBytes(response.body, 16384);
-      if (response.contentType == 'application/json') {
-        final map = _map(jsonDecode(utf8.decode(bytes)));
+      if (bytes != null && response.contentType == 'application/json') {
+        Map<String, Object?>? map;
+        try {
+          map = _map(jsonDecode(utf8.decode(bytes)));
+        } on FormatException {
+          // Malformed metadata cannot prove dispatch or erase the observed HTTP status.
+        }
         final error = _map(map?['error']);
         final code = error?['code'];
         // These refer to an earlier request/generation. Even a malformed
@@ -818,6 +834,7 @@ class _AgentReceipt extends _Receipt {
   final DshHttpAbort abort;
   final void Function(String) onText;
   Map<String, Object?>? message, _pendingMessage;
+  var emptyResponseCompleted = false;
   var _messageSeen = false;
   var _invalidMessage = false;
 
@@ -833,6 +850,12 @@ class _AgentReceipt extends _Receipt {
       _pendingMessage = _agentMessage(frame['message'], provider, model);
       if (_pendingMessage == null) _invalidMessage = true;
       // Keep reading the actual final usage even when the message is invalid.
+    }
+    if (result != null &&
+        !_messageSeen &&
+        result.terminal == 'provider_error' &&
+        result.errorCode == 'EMPTY_RESPONSE') {
+      emptyResponseCompleted = frame['emptyResponseCompleted'] == true;
     }
     if (result != null && result.complete && const {'complete', 'tool-calls'}.contains(result.terminal)) {
       final candidate = _pendingMessage;
@@ -937,10 +960,11 @@ Map<String, Object?>? _agentMessage(Object? value, String provider, String model
   });
 }
 
-Future<Uint8List> _boundedBytes(Stream<Uint8List> body, int limit) async {
+// Oversized error bodies provide no metadata; the caller keeps the HTTP status.
+Future<Uint8List?> _boundedBytes(Stream<Uint8List> body, int limit) async {
   final result = BytesBuilder(copy: false);
   await for (final chunk in body) {
-    if (result.length + chunk.length > limit) _protocol();
+    if (result.length + chunk.length > limit) return null;
     result.add(chunk);
   }
   return result.takeBytes();

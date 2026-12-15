@@ -1,5 +1,4 @@
-// SillyTavern chat files (Pro's T9): bring a character's .jsonl chats over
-// from ST, and hand a chat back as .jsonl (the current path first, then its
+// SillyTavern chat files: bring a character's .jsonl chats over from ST, and hand a chat back as .jsonl (the current path first, then its
 // other branches). Picking and sharing are providers so tests can swap them.
 
 import 'dart:async';
@@ -15,6 +14,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../l10n/l10n.dart';
 import '../../tavern/tavern_provider.dart';
 import '../common/app_dialog.dart';
+import '../common/brief_notice.dart';
 
 /// Picks one or more files; an empty list when nothing was picked.
 final tavernChatPickerProvider = Provider<Future<List<TavernChatFile>> Function()>(
@@ -24,6 +24,18 @@ final tavernChatPickerProvider = Provider<Future<List<TavernChatFile>> Function(
           TavernChatFile(fileName: file.name, bytes: await file.readAsBytes()),
       ],
 );
+
+/// Reports failures from the picker or from reading its selected files.
+Future<List<TavernChatFile>> pickTavernFiles(BuildContext context, WidgetRef ref) async {
+  try {
+    return await ref.read(tavernChatPickerProvider)();
+  } on Object catch (e) {
+    if (context.mounted) {
+      showBriefNotice(context, context.l10n.tavernImportChatsFailed(e.toString().split('\n').first));
+    }
+    return const [];
+  }
+}
 
 /// Hands chat files to the system share sheet, through the app cache.
 final tavernChatSinkProvider = Provider<Future<void> Function(List<TavernChatFile> files)>(
@@ -45,7 +57,7 @@ final tavernChatSinkProvider = Provider<Future<void> Function(List<TavernChatFil
 Future<void> importTavernChats(BuildContext context, WidgetRef ref, String characterId) async {
   final l10n = context.l10n;
   final messenger = ScaffoldMessenger.of(context);
-  final picked = await ref.read(tavernChatPickerProvider)();
+  final picked = await pickTavernFiles(context, ref);
   if (picked.isEmpty) return;
   final files = [
     for (final f in picked)

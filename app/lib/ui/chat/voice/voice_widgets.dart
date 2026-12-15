@@ -2,12 +2,42 @@
 // key that takes the ＋ key's place.
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
+import '../../common/pressable.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
+
+/// A childless translucent target lets taps and drags reach the TextField below.
+class VoicePressTarget extends StatelessWidget {
+  const VoicePressTarget({super.key, required this.onStart, required this.onEnd, required this.child});
+
+  final VoidCallback? onStart;
+  final ValueChanged<bool> onEnd;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.passthrough,
+    children: [
+      child,
+      if (onStart != null)
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            supportedDevices: const {PointerDeviceKind.touch},
+            excludeFromSemantics: true,
+            onLongPress: onStart,
+            onLongPressUp: () => onEnd(false),
+            onLongPressCancel: () => onEnd(true),
+          ),
+        ),
+    ],
+  );
+}
 
 /// 听写中的音量条:5 根圆头竖条,最新的音量从右边进来。最高 24,比两侧
 /// 的 36 圆键矮;占发送键左边那个 36 高的小件位。
@@ -108,17 +138,20 @@ class VoiceCancelKey extends StatelessWidget {
     return Semantics(
       button: true,
       label: l10n.chatCancelVoiceInput,
-      child: InkResponse(
-        onTap: () {
-          Feel.tick();
-          onPressed();
-        },
-        radius: 22,
-        child: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(color: scheme.onSurface.withValues(alpha: 0.06), shape: BoxShape.circle),
-          child: Icon(AppIcons.close, size: 22, color: scheme.onSurface),
+      child: Pressable(
+        behavior: HitTestBehavior.translucent,
+        child: InkResponse(
+          onTap: () {
+            Feel.tick();
+            onPressed();
+          },
+          radius: 22,
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(color: scheme.onSurface.withValues(alpha: 0.06), shape: BoxShape.circle),
+            child: Icon(AppIcons.close, size: 22, color: scheme.onSurface),
+          ),
         ),
       ),
     );

@@ -650,14 +650,21 @@ class _WebViewPageState extends State<WebViewPage> {
   /// The app's look the WebView follows (set before the first frame).
   bool _dark = false;
   int _textZoom = 100;
+  bool _routeVisible = true;
+  bool _appHidden = false;
 
   @override
   void initState() {
     super.initState();
     widget.link?._attach(this);
     unawaited(WebKeyboard.restore());
+    _appHidden = switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.hidden || AppLifecycleState.paused => true,
+      _ => false,
+    };
     _open();
     _lifecycle = AppLifecycleListener(onHide: _onHide, onShow: _onShow);
+    _syncPause();
   }
 
   /// A new WebView for [WebViewPage.url].
@@ -801,12 +808,17 @@ class _WebViewPageState extends State<WebViewPage> {
   /// being spent on a page with no DSH Web in it.
   Future<void> _injectOpenBridge() async {
     if (_error != null) return;
+    final link = widget.link;
     try {
-      await _controller.runJavaScript(await _openBridge());
+      final bridge = await _openBridge();
+      if (!mounted || (link?._retired ?? false)) return;
+      await _controller.runJavaScript(bridge);
       if (_pendingScripts.isNotEmpty) {
         final scripts = [..._pendingScripts];
         _pendingScripts.clear();
         for (final script in scripts) {
+          // A host switch can retire even a batch already copied out above.
+          if (!mounted || (link?._retired ?? false)) return;
           await _controller.runJavaScript(script);
         }
       }
@@ -888,8 +900,15 @@ class _WebViewPageState extends State<WebViewPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _routeVisible = TickerMode.valuesOf(context).enabled;
+    _syncPause();
     _syncLook();
     _followKeyboard();
+  }
+
+  void _syncPause() {
+    final pause = !_routeVisible || _appHidden;
+    unawaited(pause ? _guard.pause() : _guard.resume());
   }
 
   /// Hands the keyboard's height to [_keyboard] on every report; build lays
@@ -952,9 +971,10 @@ class _WebViewPageState extends State<WebViewPage> {
     final js = await rootBundle.loadString('assets/web/dsh_web_phone.js', cache: false);
     return [
       '(function () {',
-      "  var s = document.getElementById('dsh-app-phone');",
-      "  if (!s) { s = document.createElement('style'); s.id = 'dsh-app-phone'; document.head.appendChild(s); }",
+      "  if (document.getElementById('dsh-app-phone')) return;",
+      "  var s = document.createElement('style'); s.id = 'dsh-app-phone';",
       '  s.textContent = ${jsonEncode(css)};',
+      '  document.head.appendChild(s);',
       '})();',
       js,
     ].join('\n');
@@ -979,9 +999,15 @@ class _WebViewPageState extends State<WebViewPage> {
     if (mounted) setState(fn);
   }
 
-  void _onHide() => _hiddenAt = DateTime.now();
+  void _onHide() {
+    _hiddenAt = DateTime.now();
+    _appHidden = true;
+    _syncPause();
+  }
 
   Future<void> _onShow() async {
+    _appHidden = false;
+    _syncPause();
     final after = widget.reloadAfterBackground;
     final hidden = _hiddenAt;
     _hiddenAt = null;
@@ -1197,7 +1223,7 @@ class _WebViewPageState extends State<WebViewPage> {
         opacity: _sidebarOpen ? 0 : 1,
         duration: AppMotion.of(context, AppMotion.standard),
         curve: AppMotion.std,
-        child: BackdropGroup(child: _leading(WebChromeMetrics.seatButton, mark: true)),
+        child: GlassOverNativeView(child: _leading(WebChromeMetrics.seatButton, mark: true)),
       ),
     ),
   );
@@ -1240,7 +1266,7 @@ class _WebViewPageState extends State<WebViewPage> {
     key: const ValueKey('web-controls-side'),
     left: padding.left + (WebChromeMetrics.rail - WebChromeMetrics.button) / 2,
     top: padding.top + (WebChromeMetrics.band - WebChromeMetrics.button) / 2,
-    child: _leading(WebChromeMetrics.button),
+    child: GlassOverNativeView(child: _leading(WebChromeMetrics.button)),
   );
 
   /// The back button, or what [WebViewPage.leading] seats there instead.
@@ -1439,6 +1465,7 @@ class _LoadErrorState extends State<_LoadError> {
 /// it has.
 class DshWebLink {
   _WebViewPageState? _page;
+  bool _retired = false;
   Completer<WebComposeResult>? _composing;
   final _correlateComposeReplies = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   final _composeReplies = <String, Completer<WebComposeResult>>{};
@@ -1450,7 +1477,20 @@ class DshWebLink {
 
   bool get attached => _page != null;
 
+  /// The web home switched hosts. Nothing still waiting for the old page can
+  /// run on its replacement, and an unacknowledged paste uses its fallback.
+  void retire() {
+    _retired = true;
+    _queued.clear();
+    _page?._pendingScripts.clear();
+    _page = null;
+    for (final reply in [?_composing, ..._composeReplies.values]) {
+      if (!reply.isCompleted) reply.complete(const WebComposeResult());
+    }
+  }
+
   void _attach(_WebViewPageState page) {
+    if (_retired) return;
     _page = page;
     final queued = [..._queued];
     _queued.clear();
@@ -1460,6 +1500,7 @@ class DshWebLink {
   }
 
   Future<void> _send(String script) async {
+    if (_retired) return;
     final page = _page;
     if (page == null) {
       _queued.add(script);
@@ -1483,6 +1524,7 @@ class DshWebLink {
     List<({String name, String? type, String base64})> files = const [],
     Duration timeout = const Duration(seconds: 30),
   }) async {
+    if (_retired) return const WebComposeResult();
     final done = Completer<WebComposeResult>();
     final requestId = _correlateComposeReplies ? '${++_composeNumber}' : null;
     if (requestId == null) {

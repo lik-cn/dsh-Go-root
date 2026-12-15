@@ -9,6 +9,27 @@ export const phoneMemoryRules = `companion_memory 是应用为这一次回答选
 用户亲口更正时，以本轮更正为准。用户明确自行问及一个旧主题，只答正在问的部分；不要因此追问、约回访或承诺以后主动提。资料不合题就不用；仅凭资料回答不了、不必硬猜。不要念字段、来源或筛选方法。`;
 
 export function apply(ctx) {
+  // The public waterfall owns presentation. Recall still requires the exact
+  // assembly object registered by the loop, not an agent/signal lookalike.
+  if (typeof ctx.on === 'function') ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+    const assembly = await next();
+    const recall = ctx.get('dshGoCompanionRecall');
+    const section = recall?.sectionForAssembly?.(context);
+    if (section === undefined) return assembly;
+    const existing = assembly.sections.filter(value => value.name === section.name);
+    if (existing.length !== 0) {
+      // A previously patched Host already inserted this exact native section.
+      // Unpatched Hosts must reject an independently registered reserved name.
+      if (ctx.systemPrompt.dshGoRecallVersion !== 1 || existing.length !== 1
+        || existing[0].text !== section.text || existing[0].interpolate !== false
+        || existing[0].complete === true || existing[0].retire === true) {
+        recall.retireAgent(context.agent, 'adapter-unavailable');
+        throw new Error('Companion recall section is already registered');
+      }
+      return assembly;
+    }
+    return { ...assembly, sections: [...assembly.sections, section] };
+  });
   // A dependency child follows bridge replacement while this full-context
   // mount stays alive. Its disposer removes only that service's registration.
   if (typeof ctx.inject === 'function') {
@@ -44,7 +65,7 @@ export function apply(ctx) {
     name: 'app:web-surface',
     order: ctx.systemPrompt.getSectionOrder('WEB_SURFACE'),
     interpolate: false,
-    text: '你通过 dsh-go 手机应用的伙伴小屋与用户交互。用户未另指对象而说“这个应用”或“这里”时，指 dsh-go；读写主机文件、写代码时，直接使用会话的文件与命令工具，查看输出后继续处理。查公开资料时，用本轮可用的网页搜索、抓取工具，并给出实际查到的来源。界面没有隐式提供屏幕、DOM 或截图；只有本轮工具实际返回的内容才是已观察到的结果。',
+    text: '你通过 dsh-go 手机应用的伙伴小屋与用户交互。用户未另指对象而说“这个应用”或“这里”时，指 dsh-go；读写主机文件、写代码时，直接使用会话的文件与命令工具，查看输出后继续处理。查公开资料时，用本轮可用的网页搜索、抓取工具，并给出实际查到的来源。除了你看屏时说过的话，界面没有隐式提供屏幕、DOM 或截图；只有本轮工具实际返回的内容才是已观察到的结果。',
   });
   ctx.systemPrompt.context({
     name: 'app:web-surface',

@@ -11,11 +11,12 @@ import 'dart:io';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/notify_state.dart';
+import 'package:dsh_app/state/app_mode_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/ui/common/side_insets.dart';
+import 'package:dsh_app/ui/modes/mode_switch.dart';
 import 'package:dsh_app/ui/pets/pet_settings_page.dart';
-import 'package:dsh_app/ui/shell/page_frame.dart';
 import 'package:dsh_app/ui/web/dsh_web_launcher.dart';
 import 'package:dsh_app/ui/web/mode_home.dart';
 import 'package:dsh_app/ui/web/web_back.dart';
@@ -107,6 +108,8 @@ Future<ProviderContainer> _pumpHome(
   String? session,
   DshWebTarget? initial,
   String? operatingSystem,
+  HostRef? startHost,
+  DshWebAccess Function(Ref)? access,
 }) async {
   _useWindow(tester, window);
   _shares = _Native(tester, 'dsh/share', 'share');
@@ -118,16 +121,23 @@ Future<ProviderContainer> _pumpHome(
   });
   addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
   final harness = ChatHarness(session: session);
-  await tester.pumpWidget(
-    testApp(
-      WebHome(initial: initial),
-      overrides: [
-        ...harness.overrides,
-        if (operatingSystem != null) operatingSystemProvider.overrideWithValue(operatingSystem),
-        dshWebAccessProvider.overrideWithValue(SshDshWeb(_url, 'studio')),
-      ],
-    ),
-  );
+  final overrides = [
+    ...harness.overrides,
+    if (operatingSystem != null) operatingSystemProvider.overrideWithValue(operatingSystem),
+    dshWebAccessProvider.overrideWith(access ?? (_) => SshDshWeb(_url, 'studio')),
+  ];
+  if (startHost != null) {
+    await tester.pumpWidget(testApp(const SizedBox(), overrides: overrides));
+    final container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
+    container.read(activeHostProvider.notifier).select(startHost);
+    container.read(currentSessionProvider.notifier).select(session);
+  }
+  await tester.pumpWidget(testApp(WebHome(initial: initial), overrides: overrides));
+  if (find.byType(WebViewPage).evaluate().isNotEmpty) await _finishWebPage(tester);
+  return ProviderScope.containerOf(tester.element(find.byType(WebHome)));
+}
+
+Future<void> _finishWebPage(WidgetTester tester) async {
   // The WebView loads once it is set up and guarded.
   for (var i = 0; i < 20 && _page.loads.isEmpty; i++) {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
@@ -140,7 +150,6 @@ Future<ProviderContainer> _pumpHome(
     await tester.pump();
   }
   await pumpFrames(tester, 3);
-  return ProviderScope.containerOf(tester.element(find.byType(WebHome)));
 }
 
 Finder get _handle => find.byType(WebHandleButton);
@@ -213,6 +222,90 @@ void main() {
       container.read(currentSessionProvider.notifier).select('s2');
       await pumpFrames(tester, 2);
       expect(_opened(), contains(equals({'session': 's2'})));
+    });
+
+    for (final first in [const HostRef.relay('remote'), const HostRef.ssh('studio')]) {
+      testWidgets('a queued conversation from ${first.kind.name} never opens on another host', (tester) async {
+        final container = await _pumpHome(
+          tester,
+          _windows.first,
+          startHost: first,
+          session: 'old-chat',
+          initial: const DshWebTarget(sessionId: 'old-chat'),
+          access: (ref) => ref.watch(activeHostProvider).isLocal
+              ? SshDshWeb(_url, 'destination')
+              : const NoDshWeb('No scriptable page yet'),
+        );
+        expect(_platform.controllers, isEmpty);
+        container.read(currentSessionProvider.notifier).select('old-notification');
+        await pumpFrames(tester, 2);
+        container.read(activeHostProvider.notifier).select(HostRef.local);
+        await tester.pump();
+        await _finishWebPage(tester);
+        expect(_opened(), isEmpty);
+        container.read(currentSessionProvider.notifier).select('new-host-chat');
+        await pumpFrames(tester, 2);
+        expect(_opened(), [
+          {'session': 'new-host-chat'},
+        ]);
+      });
+    }
+
+    testWidgets('a same-frame host round trip retires the old page and its pending session', (tester) async {
+      final container = await _pumpHome(tester, _windows.first);
+      final original = _page;
+      final sessions = container.read(currentSessionProvider.notifier);
+      final hosts = container.read(activeHostProvider.notifier);
+      sessions.select('retired-frame');
+      hosts.select(const HostRef.ssh('studio'));
+      hosts.select(HostRef.local);
+      sessions.select('latest-local');
+      original.post('DshAppState', jsonEncode({'session': 'stale-page-report'}));
+      expect(container.read(currentSessionProvider), 'latest-local');
+
+      await tester.pump();
+      await _finishWebPage(tester);
+      expect(_opened(), [
+        {'session': 'latest-local'},
+      ]);
+      expect(original.scripts.where((s) => s.startsWith('window.__dshAppOpen &&')), isEmpty);
+    });
+
+    testWidgets('an old loading page cannot flush navigation after the host leaves and returns', (tester) async {
+      final container = await _pumpHome(tester, _windows.first);
+      final original = _page;
+      original.start();
+      container.read(currentSessionProvider.notifier).select('old-loading');
+      await tester.pump(); // The frame hands the jump to the still-loading page.
+
+      final hosts = container.read(activeHostProvider.notifier);
+      hosts.select(const HostRef.ssh('studio'));
+      hosts.select(HostRef.local);
+      original.finish(); // The old WebView answers before Flutter rebuilds the host.
+      await tester.idle();
+      expect(original.scripts.where((s) => s.startsWith('window.__dshAppOpen &&')), isEmpty);
+      await tester.pump();
+      await _finishWebPage(tester);
+      expect(_opened(), isEmpty);
+    });
+
+    testWidgets('a session selected before the same host page is ready opens once', (tester) async {
+      var ready = false;
+      final container = await _pumpHome(
+        tester,
+        _windows.first,
+        startHost: const HostRef.ssh('studio'),
+        access: (_) => ready ? SshDshWeb(_url, 'studio') : const NoDshWeb('Still connecting'),
+      );
+      container.read(currentSessionProvider.notifier).select('waiting');
+      await pumpFrames(tester, 2);
+      ready = true;
+      container.invalidate(dshWebAccessProvider);
+      await tester.pump();
+      await _finishWebPage(tester);
+      expect(_opened(), [
+        {'session': 'waiting'},
+      ]);
     });
 
     testWidgets('a notification tap opens its conversation in the page', (tester) async {
@@ -503,13 +596,14 @@ void main() {
       expect(find.text('网页首页 {newSession: true}'), findsOneWidget);
     });
 
-    testWidgets('the drawer\'s key switches to the web', (tester) async {
+    testWidgets('模式 switches to the web', (tester) async {
       SharedPreferences.setMockInitialValues({UiModeController.key: 'native'});
-      await tester.pumpWidget(testApp(const Scaffold(body: Center(child: WebModeKey()))));
+      await tester.pumpWidget(
+        testApp(Scaffold(body: SingleChildScrollView(child: ModeSheet(current: AppMode.work, onOpen: (_) {})))),
+      );
       await tester.pumpAndSettle();
-      final container = ProviderScope.containerOf(tester.element(find.byType(WebModeKey)));
-      expect(tester.getSize(find.byType(GlassIconButton)), const Size.square(36));
-      await tester.tap(find.byType(WebModeKey));
+      final container = ProviderScope.containerOf(tester.element(find.byType(ModeSheet)));
+      await tester.tap(find.byKey(const ValueKey('mode-web')));
       await tester.pumpAndSettle();
       expect(container.read(uiModeProvider).mode, UiMode.web);
     });

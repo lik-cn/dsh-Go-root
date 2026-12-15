@@ -1,4 +1,4 @@
-/// An ST theme (docs/design/roleplay-ui.md §10): what a SillyTavern theme
+/// An ST theme (docs/design/roleplay.md): what a SillyTavern theme
 /// file says quotes and italics are drawn in — the two colours an ST theme
 /// sets that the story here can wear (tavern_ink.dart) — and its custom CSS,
 /// which the whole-story canvas takes as ST would (its DOM is ST's). The rest
@@ -103,13 +103,21 @@ int? tavernCssColor(Object? value) {
   if (value is! String) return null;
   final text = value.trim();
   if (_rgb.firstMatch(text) case final m?) {
-    int channel(String raw) {
-      final n = double.tryParse(raw.replaceAll('%', '')) ?? 0;
-      return (raw.endsWith('%') ? n * 255 / 100 : n).round().clamp(0, 255);
+    int? channel(String raw) {
+      final n = double.tryParse(raw.replaceAll('%', ''));
+      if (n == null || !n.isFinite) return null;
+      return (raw.endsWith('%') ? n.clamp(0, 100) * 255 / 100 : n.clamp(0, 255)).round();
     }
 
-    if (m[4] case final alpha? when (double.tryParse(alpha.replaceAll('%', '')) ?? 1) == 0) return null;
-    return (channel(m[1]!) << 16) | (channel(m[2]!) << 8) | channel(m[3]!);
+    final red = channel(m[1]!);
+    final green = channel(m[2]!);
+    final blue = channel(m[3]!);
+    if (red == null || green == null || blue == null) return null;
+    if (m[4] case final alpha?) {
+      final n = double.tryParse(alpha.replaceAll('%', ''));
+      if (n == null || !n.isFinite || n == 0) return null;
+    }
+    return (red << 16) | (green << 8) | blue;
   }
   if (_hex.firstMatch(text) case final m?) {
     var hex = m[1]!;

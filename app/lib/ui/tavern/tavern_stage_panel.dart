@@ -1,5 +1,4 @@
-// 舞台: the chat's side panel (docs/design/roleplay-ui.md §2 layer 4, §8;
-// roleplay-agent.md §2–3; roleplay-roadmap.md §2). Four pages: 本局 (what
+// 舞台: the chat's side panel (docs/design/roleplay.md). Four pages: 本局 (what
 // this chat runs on and looks like, and where else to go from it), 状态 (the
 // card's state: relations, numbers, things, the time and place), 导演 (the
 // director's notes and next beat) and 本回合 (what went into this turn:
@@ -162,7 +161,7 @@ class _TavernStagePanelState extends ConsumerState<TavernStagePanel> with Single
               name: widget.name,
               busy: widget.busy,
             ),
-            // The card's state (engine T17), or what an older card's macros saved.
+            // The card's state, or what an older card's macros saved.
             TavernStageTab.state => _StateView(
               key: const ValueKey('tavern-stage-state-view'),
               chatId: widget.chatId,
@@ -457,11 +456,11 @@ Future<void> chooseTavernBackground(BuildContext context, WidgetRef ref, String 
   if (text != null) messenger?.showBriefNotice(text);
 }
 
-/// 状态 (engine T17): the card's state as of the current message, or, for a
-/// card without one, what its macros saved. Each top-level value is a row;
-/// what changed this turn carries a mark (「+5」), what the card keeps from the
-/// model is folded like a spoiler, and a tap shows one whole and lets it be
-/// changed (docs/design/roleplay-ui.md §8).
+/// 状态: the card's state as of the current message, or, for a card without
+/// one, what its macros saved. Each top-level value is a row; what changed this
+/// turn carries a mark (「+5」), what the card keeps from the model is folded
+/// like a spoiler, and a tap shows one whole and lets it be changed
+/// (docs/design/roleplay.md).
 /// The scripts [chosen] runs, in order, each with where it comes from; and
 /// what the engine passed over, as it says it.
 Future<void> _showChatScripts(BuildContext context, TavernChatScripts chosen) => showAppSheet<void>(
@@ -550,19 +549,30 @@ class _StateViewState extends ConsumerState<_StateView> {
   static String _line(Object? value, [TavernStateShow? show]) =>
       show == TavernStateShow.line ? tavernStateLine(value) : tavernStateText(value);
 
-  /// What changed at or under [path] in this message: a number's difference,
-  /// or that it changed.
-  static String? _mark(TavernStateSnapshot state, String path, L10n l10n) {
-    final hits = [
-      for (final change in state.changes)
-        if (change['path'] case final String at when at == path || at.startsWith('$path/') || path.isEmpty) change,
-    ];
-    if (hits.isEmpty) return null;
-    if (hits.length == 1 &&
-        hits.single['path'] == path &&
-        hits.single['oldExists'] == true &&
-        hits.single['newExists'] == true) {
-      if ((hits.single['old'], hits.single['new']) case (final num old, final num now) when now != old) {
+  /// What changed at or under each JSON Pointer. An exact, single change keeps
+  /// its values for a numeric delta. Ancestors and repeated hits use the
+  /// generic marker. A previously visited path already has all its ancestors.
+  static Map<String, Map<String, Object?>> _changesByPath(List<Map<String, Object?>> changes) {
+    final byPath = <String, Map<String, Object?>>{};
+    for (final change in changes) {
+      final path = change['path'];
+      if (path is! String) continue;
+      var at = path;
+      while (true) {
+        final previous = byPath[at];
+        byPath[at] = at == path && previous == null ? change : const {};
+        if (previous != null || at.isEmpty) break;
+        final slash = at.lastIndexOf('/');
+        at = slash < 0 ? '' : at.substring(0, slash);
+      }
+    }
+    return byPath;
+  }
+
+  static String? _mark(Map<String, Object?>? hit, L10n l10n) {
+    if (hit == null) return null;
+    if (hit['oldExists'] == true && hit['newExists'] == true) {
+      if ((hit['old'], hit['new']) case (final num old, final num now) when now != old) {
         final delta = now - old;
         final shown = delta == delta.roundToDouble() ? delta.round().abs().toString() : delta.abs().toString();
         return delta > 0 ? '+$shown' : '−$shown';
@@ -699,41 +709,28 @@ class _StateViewState extends ConsumerState<_StateView> {
       (value is Map<String, Object?> && value.isNotEmpty) ||
       (value is List<Object?> && value.isNotEmpty && !value.every((item) => item is String));
 
-  /// The rows under [value] at [path], opened ones' children after them; with
-  /// [all], every row regardless, for 搜. One the card's [schema] says how to
-  /// draw is drawn whole on its row, never opened.
-  static void _walk(
-    List<_StateRow> rows,
+  /// A branch follows its row when [open] allows it. With no filter, search
+  /// reaches every row, stopping at fields the card shows as a whole.
+  static Iterable<_StateRow> _walk(
     String title,
     String trail,
     String path,
     Object? value,
     int depth, {
     required Object? schema,
-    required bool Function(String path) open,
-    required bool all,
-  }) {
+    bool Function(String path)? open,
+  }) sync* {
     final show = tavernStateShow(schema, path, value);
-    rows.add((title: title, trail: trail, path: path, value: value, depth: depth, show: show));
-    if (show != null || !_branch(value) || !(all || open(path))) return;
+    yield (title: title, trail: trail, path: path, value: value, depth: depth, show: show);
+    if (show != null || (open != null && !open(path)) || !_branch(value)) return;
     switch (value) {
       case final Map<String, Object?> map:
         for (final key in map.keys) {
-          _walk(
-            rows,
-            key,
-            '$trail › $key',
-            '$path${_pointer(key)}',
-            map[key],
-            depth + 1,
-            schema: schema,
-            open: open,
-            all: all,
-          );
+          yield* _walk(key, '$trail › $key', '$path${_pointer(key)}', map[key], depth + 1, schema: schema, open: open);
         }
       case final List<Object?> list:
         for (var i = 0; i < list.length; i++) {
-          _walk(rows, '[$i]', '$trail › [$i]', '$path/$i', list[i], depth + 1, schema: schema, open: open, all: all);
+          yield* _walk('[$i]', '$trail › [$i]', '$path/$i', list[i], depth + 1, schema: schema, open: open);
         }
     }
   }
@@ -770,33 +767,28 @@ class _StateViewState extends ConsumerState<_StateView> {
         }
         // How the card asks its fields to be drawn; a card without state has none.
         final schema = state.legacy ? null : state.schema;
-        // Every row, for 搜 and to know whether there are enough to search.
-        final every = <_StateRow>[];
-        for (final (title, path, value) in top) {
-          _walk(every, title, title, path, value, 0, schema: schema, open: (_) => true, all: true);
+        Iterable<_StateRow> walk([bool Function(String path)? open]) sync* {
+          for (final (title, path, value) in top) {
+            yield* _walk(title, title, path, value, 0, schema: schema, open: open);
+          }
         }
+
+        const searchThreshold = 8;
         final query = _query.trim().toLowerCase();
         final rows = <_StateRow>[];
+        final bool searchable;
         if (query.isEmpty) {
-          for (final (title, path, value) in top) {
-            _walk(
-              rows,
-              title,
-              title,
-              path,
-              value,
-              0,
-              schema: schema,
-              open: (path) => _expanded.contains(path) && !_hidden(state, path),
-              all: false,
-            );
-          }
+          rows.addAll(walk((path) => _expanded.contains(path) && !_hidden(state, path)));
+          searchable = rows.length >= searchThreshold || walk().skip(searchThreshold - 1).isNotEmpty;
         } else {
           // Flat: each match by its whole path; a spoiler matches by name only.
-          for (final row in every) {
-            final shown = _hidden(state, row.path) ? '' : _line(row.value, row.show);
+          var total = 0;
+          for (final row in walk()) {
+            total++;
             if (row.trail.toLowerCase().contains(query) ||
-                ((row.show != null || !_branch(row.value)) && shown.toLowerCase().contains(query))) {
+                ((row.show != null || !_branch(row.value)) &&
+                    !_hidden(state, row.path) &&
+                    _line(row.value, row.show).toLowerCase().contains(query))) {
               rows.add((
                 title: row.trail,
                 trail: row.trail,
@@ -807,12 +799,14 @@ class _StateViewState extends ConsumerState<_StateView> {
               ));
             }
           }
+          searchable = total >= searchThreshold;
         }
+        late final changes = _changesByPath(state.changes);
         final quiet = theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurface.withValues(alpha: 0.72));
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (every.length >= 8) ...[
+            if (searchable) ...[
               SearchCapsule(
                 key: const ValueKey('tavern-state-search'),
                 controller: _search,
@@ -942,7 +936,7 @@ class _StateViewState extends ConsumerState<_StateView> {
                                     style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                                   ),
                                 ),
-                                if (_mark(state, row.path, l10n) case final mark?) ...[
+                                if (_mark(changes[row.path], l10n) case final mark?) ...[
                                   const SizedBox(width: 6),
                                   // Fades in as the turn brings it; a new
                                   // change fades in afresh.
@@ -1154,8 +1148,7 @@ class _StateEntries extends StatelessWidget {
   }
 }
 
-/// 导演 (engine T18; docs/design/roleplay-agent.md §3): the director's latest
-/// word on this chat, followed live. Its beat for the next turn, three things
+/// 导演 (docs/design/roleplay.md): the director's latest word on this chat, followed live. Its beat for the next turn, three things
 /// you might do (a tap puts one in the box, never sends it), and its notes,
 /// folded as spoilers. It runs on its own every few turns once turned on for
 /// this chat, or once now on asking; either is one more model request.

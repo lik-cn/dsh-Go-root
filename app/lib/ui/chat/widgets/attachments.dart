@@ -7,13 +7,13 @@ import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../media/gallery.dart' show imageProviderBytes;
 import '../../../state/attachments.dart';
+import '../../common/pressable.dart';
 import '../../shell/page_frame.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import 'image_actions.dart';
 import 'image_gallery.dart';
 import 'plus_panel.dart';
-import 'stream_motion.dart';
 
 export 'plus_panel.dart' show AttachSource;
 
@@ -24,46 +24,93 @@ Future<AttachSource?> showAttachMenu(BuildContext context, {bool files = true}) 
   return choice is AttachChoice ? choice.source : null;
 }
 
-/// 40dp round ＋ at the composer's leading edge.
-class AttachButton extends StatelessWidget {
-  const AttachButton({super.key, required this.onPressed});
+/// Tap for attachments. Only the main chat also offers hold-to-expand.
+class AttachButton extends StatefulWidget {
+  const AttachButton({super.key, required this.onPressed, this.onExpand});
 
   final VoidCallback? onPressed;
+  final VoidCallback? onExpand;
+
+  @override
+  State<AttachButton> createState() => _AttachButtonState();
+}
+
+class _AttachButtonState extends State<AttachButton> {
+  bool _armed = false;
+
+  void _cancel() {
+    if (_armed) setState(() => _armed = false);
+  }
+
+  @override
+  void didUpdateWidget(AttachButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onExpand == null) _armed = false;
+  }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final enabled = onPressed != null;
-    // The same key shape as the send key beside it.
+    final expand = widget.onExpand;
+    final canAttach = widget.onPressed != null;
+    final enabled = canAttach || expand != null;
     final keyShape = DshThemeStyle.of(context).keyShape;
-    final fill = scheme.onSurface.withValues(alpha: 0.06);
+    final fill = _armed ? scheme.primaryContainer : scheme.onSurface.withValues(alpha: 0.06);
+    final key = InkResponse(
+      onTap: widget.onPressed == null
+          ? null
+          : () {
+              Feel.tick();
+              widget.onPressed!();
+            },
+      radius: 20,
+      child: Container(
+        width: 36,
+        height: 36,
+        decoration: keyShape == null
+            ? BoxDecoration(color: fill, shape: BoxShape.circle)
+            : ShapeDecoration(color: fill, shape: keyShape),
+        child: Icon(
+          _armed ? AppIcons.scrollToTop : AppIcons.add,
+          size: 22,
+          color: _armed ? scheme.onPrimaryContainer : scheme.onSurface.withValues(alpha: canAttach ? 1 : 0.38),
+        ),
+      ),
+    );
     return Semantics(
       button: true,
       enabled: enabled,
       label: l10n.chatAddAttachment,
+      onLongPress: expand,
+      onLongPressHint: expand == null ? null : l10n.viewAppFullscreen,
       child: Tooltip(
         message: l10n.chatAddAttachment,
-        child: InkResponse(
-          onTap: onPressed == null
-              ? null
-              : () {
-                  Feel.tick();
-                  onPressed!();
-                },
-          radius: 20,
-          child: Container(
-            width: 36,
-            height: 36,
-            decoration: keyShape == null
-                ? BoxDecoration(color: fill, shape: BoxShape.circle)
-                : ShapeDecoration(color: fill, shape: keyShape),
-            child: Icon(
-              AppIcons.add,
-              size: 22,
-              color: enabled ? scheme.onSurface : scheme.onSurface.withValues(alpha: 0.38),
-            ),
-          ),
+        triggerMode: expand == null ? null : TooltipTriggerMode.manual,
+        child: Pressable(
+          enabled: enabled,
+          behavior: HitTestBehavior.translucent,
+          child: expand == null
+              ? key
+              : GestureDetector(
+                  excludeFromSemantics: true,
+                  behavior: HitTestBehavior.opaque,
+                  onLongPressStart: (_) {
+                    Feel.tick();
+                    setState(() => _armed = true);
+                  },
+                  onLongPressMoveUpdate: (details) {
+                    // Allow a little drift, but sliding away disarms this hold for good.
+                    if (details.offsetFromOrigin.distance > 32) _cancel();
+                  },
+                  onLongPressCancel: _cancel,
+                  onLongPressEnd: (_) {
+                    if (!_armed) return;
+                    _cancel();
+                    expand();
+                  },
+                  child: key,
+                ),
         ),
       ),
     );
@@ -268,8 +315,9 @@ class _Thumb extends StatelessWidget {
       image: true,
       button: onTap != null,
       label: l10n.chatImage,
-      child: StreamPress(
+      child: Pressable(
         enabled: onTap != null,
+        behavior: HitTestBehavior.translucent,
         child: GestureDetector(
           onTap: onTap,
           onLongPress: onLongPress,

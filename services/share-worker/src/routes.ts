@@ -1,9 +1,9 @@
 // Where a build can be downloaded from, and which of those a visitor gets
-// first (docs/design/share-links.md §14「下载线路」):
+// first (docs/design/sharing.md):
 //
 //   cn      the Hong Kong bucket (CN_BASE_URL), fast from mainland China
 //   global  Cloudflare, fast everywhere else: the public bucket at DL_BASE_URL
-//           (dl.dshtui.com/download/<version>/<file>) when the release is
+//           (dl.chimneys.ai/download/<version>/<file>) when the release is
 //           there, else R2 through this Worker
 //   github  the release on GitHub (github.com/<repo>/releases/download/v<version>/<file>)
 //

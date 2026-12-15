@@ -1,4 +1,4 @@
-// 资源库 › 世界书 › one book (docs/design/roleplay-ui.md §9): its entries by
+// 资源库 › 世界书 › one book (docs/design/roleplay.md): its entries by
 // order, a switch each, one opened in the same editor a card's book uses, a
 // new one added, an old one deleted. The book is read whole (lorebook) and
 // written whole (putLorebook); a book kept in ST's own world-info shape is
@@ -48,14 +48,9 @@ final tavernLibraryBookProvider = FutureProvider.autoDispose.family<TavernLibrar
     ],
     _ => [],
   };
-  num order(TavernBookEntry e) => switch (e.entry['insertion_order']) {
-    final num n => n,
-    _ => 0,
-  };
-  // Stable: equal orders keep the book's own order.
-  final sorted = [...list]..sort((a, b) => order(b).compareTo(order(a)));
+  list.sort(tavernCompareBookEntries);
   final name = summaries.firstOrNull?.name ?? (raw['name'] is String ? raw['name']! as String : id);
-  return (name: name, native: native, entries: sorted);
+  return (name: name, native: native, entries: list);
 });
 
 /// A library book: each edit reads the whole book, changes the one entry (in

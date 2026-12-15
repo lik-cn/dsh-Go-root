@@ -2,7 +2,7 @@
 // (docs/design/native-plugins-views.md §2.2, §4): list, keyValue, progress,
 // table, actions, image, the empty state, restricted text, and the options /
 // confirm variants that invoke the plugin instead of sending a reply; and the
-// v2 emptyState and gallery (docs/design/plugin-ui-v3.md §4.2).
+// v2 emptyState and gallery (docs/design/plugin-seams.md).
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -491,13 +491,20 @@ class DshUiTableBlock extends StatelessWidget {
 
   static const maxColumn = 200.0;
 
+  /// The header's text and the cells' (end-aligned cells add tabular
+  /// figures); the full-screen table writes the same.
+  static (TextStyle head, TextStyle body) textStyles(BuildContext context) {
+    final theme = Theme.of(context);
+    return (
+      theme.textTheme.bodySmall!.copyWith(color: DshColors.of(context).textTertiary, fontWeight: FontWeight.w500),
+      theme.textTheme.bodyMedium!.copyWith(color: theme.colorScheme.onSurface),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final dsh = DshColors.of(context);
-    final head = theme.textTheme.bodySmall!.copyWith(color: dsh.textTertiary, fontWeight: FontWeight.w500);
-    final body = theme.textTheme.bodyMedium!.copyWith(color: colors.onSurface);
+    final colors = Theme.of(context).colorScheme;
+    final (head, body) = textStyles(context);
     final last = node.columns.length - 1;
 
     Widget cell(int c, String text, TextStyle style, {required bool header}) {
@@ -1377,12 +1384,16 @@ class DshUiPictureViewer extends InheritedWidget {
 /// The bytes behind [provider], as PNG: saving or sharing a plugin's own
 /// (asset) picture, whose original bytes the app never holds.
 Future<Uint8List> dshUiImageBytes(ImageProvider provider) async {
-  final completer = Completer<ui.Image>();
+  final completer = Completer<ImageInfo>();
   final stream = provider.resolve(ImageConfiguration.empty);
   late final ImageStreamListener listener;
   listener = ImageStreamListener(
     (info, _) {
-      if (!completer.isCompleted) completer.complete(info.image.clone());
+      if (completer.isCompleted) {
+        info.dispose();
+      } else {
+        completer.complete(info);
+      }
       stream.removeListener(listener);
     },
     onError: (error, stack) {
@@ -1391,12 +1402,12 @@ Future<Uint8List> dshUiImageBytes(ImageProvider provider) async {
     },
   );
   stream.addListener(listener);
-  final image = await completer.future;
+  final info = await completer.future;
   try {
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    final data = await info.image.toByteData(format: ui.ImageByteFormat.png);
     if (data == null) throw StateError('no bytes');
     return data.buffer.asUint8List();
   } finally {
-    image.dispose();
+    info.dispose();
   }
 }

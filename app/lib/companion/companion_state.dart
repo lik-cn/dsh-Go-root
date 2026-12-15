@@ -15,9 +15,24 @@ import '../state/hosts_state.dart';
 import '../state/phone_state.dart' show phoneChannelProvider;
 import '../state/sessions_state.dart';
 import 'companion_pack.dart' show companionBundledCharacterKey;
+import 'companion_screen_origins.dart';
 
 /// Full mode's preset, declared in runtime/bridge/dsh-go-bridge/cordis.patch.yml.
 const companionPresetId = 'dsh-go-companion-full';
+
+/// Reads the authoritative archived-session set from one `workspace/follow`
+/// baseline (or replace) frame on [client], then cancels the stream.
+Future<Set<String>> readCompanionArchivedSessionIds(
+  DshClient client, {
+  Duration timeout = const Duration(seconds: 8),
+}) async {
+  await for (final update in client.watchWorkspaces().timeout(timeout)) {
+    final full = update is WorkspaceBaseline ? update : workspaceReplaceFrame(update);
+    if (full != null) return full.archivedSessionIds.toSet();
+    if (update is WorkspaceArchivedUpdate) return update.archivedSessionIds.toSet();
+  }
+  throw const DshTransportException('Workspace stream ended before baseline');
+}
 
 const _sessionsKey = 'companion_sessions';
 const _lastSeenKey = 'companion_last_seen';
@@ -31,6 +46,10 @@ class CompanionBinding {
     this.model,
     this.memoryArchiveId,
     this.memoryControlRevision,
+    this.memoryHistoryAfterSeq,
+    this.phoneScreenAfterSeq = 0,
+    this.earlierPhoneScreenIds = const {},
+    this.hadSharedScreenRoom = false,
   });
 
   factory CompanionBinding.fromJson(Map<String, Object?> json) => CompanionBinding(
@@ -40,6 +59,10 @@ class CompanionBinding {
     model: ModelSelection.fromJson(json['model']),
     memoryArchiveId: json['memoryArchiveId'] as String?,
     memoryControlRevision: json['memoryControlRevision'] as int?,
+    memoryHistoryAfterSeq: json['memoryHistoryAfterSeq'] as int?,
+    phoneScreenAfterSeq: json['phoneScreenAfterSeq'] as int? ?? 0,
+    earlierPhoneScreenIds: {for (final id in json['earlierPhoneScreenIds'] as List? ?? const []) id as String},
+    hadSharedScreenRoom: json['hadSharedScreenRoom'] == true,
   );
 
   final String sessionId;
@@ -55,6 +78,35 @@ class CompanionBinding {
   final String? memoryArchiveId;
   final int? memoryControlRevision;
 
+  /// The phone's history cutoff this room was bound at. It moves only with a
+  /// forget, a never or a deleted line: the one change her transcript cannot
+  /// take, so only then does she need a clean session. Null: an older binding.
+  final int? memoryHistoryAfterSeq;
+
+  /// Unbound phone screen lines at or before this restart belong to the old room.
+  /// Sequence numbers belong to [memoryArchiveId]; canonical line IDs stay intact.
+  final int phoneScreenAfterSeq;
+
+  /// These phone presentations began before restart and had no database sequence yet.
+  final Set<String> earlierPhoneScreenIds;
+
+  /// Another saved Host had this same room for this role and phone archive.
+  /// Retiring its binding cannot make previously unlabelled speech unique.
+  final bool hadSharedScreenRoom;
+
+  CompanionBinding _markSharedScreenRoom() => hadSharedScreenRoom ? this : CompanionBinding(
+    sessionId, inlinePersona: inlinePersona, full: full, model: model, memoryArchiveId: memoryArchiveId,
+    memoryControlRevision: memoryControlRevision, memoryHistoryAfterSeq: memoryHistoryAfterSeq,
+    phoneScreenAfterSeq: phoneScreenAfterSeq, earlierPhoneScreenIds: earlierPhoneScreenIds, hadSharedScreenRoom: true,
+  );
+
+  CompanionBinding _movedOn(int controlRevision) => CompanionBinding(
+    sessionId, inlinePersona: inlinePersona, full: full, model: model, memoryArchiveId: memoryArchiveId,
+    memoryControlRevision: controlRevision, memoryHistoryAfterSeq: memoryHistoryAfterSeq,
+    phoneScreenAfterSeq: phoneScreenAfterSeq, earlierPhoneScreenIds: earlierPhoneScreenIds,
+    hadSharedScreenRoom: hadSharedScreenRoom,
+  );
+
   Map<String, Object?> toJson() => {
     'id': sessionId,
     if (inlinePersona) 'inline': true,
@@ -62,6 +114,10 @@ class CompanionBinding {
     if (model != null) 'model': model!.toJson(),
     if (memoryArchiveId != null) 'memoryArchiveId': memoryArchiveId,
     if (memoryControlRevision != null) 'memoryControlRevision': memoryControlRevision,
+    if (memoryHistoryAfterSeq != null) 'memoryHistoryAfterSeq': memoryHistoryAfterSeq,
+    if (phoneScreenAfterSeq != 0) 'phoneScreenAfterSeq': phoneScreenAfterSeq,
+    if (earlierPhoneScreenIds.isNotEmpty) 'earlierPhoneScreenIds': earlierPhoneScreenIds.toList(),
+    if (hadSharedScreenRoom) 'hadSharedScreenRoom': true,
   };
 }
 
@@ -74,8 +130,65 @@ String _bindingKey(HostRef host, String? sourceKey) =>
         ? _hostKey(host)
         : '${_characterPrefix(host)}${jsonEncode(sourceKey)}';
 
+final companionScreenOriginsProvider = Provider((ref) => CompanionScreenOrigins());
+
 class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
+  late final screenOrigins = ref.read(companionScreenOriginsProvider);
   Future<void>? _loaded;
+
+  // The bundled role uses a plain Host key. Other roles have a quoted Host
+  // key and an independently quoted source key so punctuation is unambiguous.
+  String? _screenHostForRole(String key, String? sourceKey) {
+    if (sourceKey == companionBundledCharacterKey) return key.startsWith('character:') ? null : key;
+    final suffix = ':${jsonEncode(sourceKey)}';
+    final end = key.length - suffix.length;
+    if (!key.startsWith('character:') || !key.endsWith(suffix) || end <= 'character:'.length) return null;
+    try {
+      final host = jsonDecode(key.substring('character:'.length, end));
+      return host is String ? host : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  bool _sameScreenRoom(CompanionBinding binding, String session, String? archive) =>
+      binding.sessionId == session &&
+      (archive == null || binding.memoryArchiveId == null || binding.memoryArchiveId == archive);
+
+  List<MemoryRow> screenSourcesForRoom({required HostRef host, required String? sourceKey, required CompanionMemoryStore store,
+      required String? role, required String session, required List<MemoryRow> rows}) {
+    final archive = store.archive['id'] as String;
+    final hosts = {_hostKey(host)};
+    var hadSharedRoom = false;
+    for (final entry in state.entries) {
+      if (!_sameScreenRoom(entry.value, session, archive)) continue;
+      final owner = _screenHostForRole(entry.key, sourceKey);
+      if (owner == null) continue;
+      hosts.add(owner);
+      if (entry.value.hadSharedScreenRoom) hadSharedRoom = true;
+    }
+    final room = ofCharacter(host, sourceKey);
+    final earlier = room != null && room.sessionId == session && room.memoryArchiveId == archive
+        ? room.earlierPhoneScreenIds
+        : const <String>{};
+    return screenOrigins.select(archive: archive, role: role, session: session, host: _hostKey(host),
+        possibleHosts: hosts, hadSharedRoom: hadSharedRoom,
+        rows: earlier.isEmpty ? rows : [for (final row in rows) if (!earlier.contains(row['id'])) row], store: store);
+  }
+
+  Map<String, CompanionBinding> _retireScreenBinding(String key, String? role) {
+    final next = {...state}..remove(key);
+    final old = state[key];
+    if (old == null) return next;
+    for (final entry in state.entries) {
+      if (entry.key == key || _screenHostForRole(entry.key, role) == null ||
+          !_sameScreenRoom(entry.value, old.sessionId, old.memoryArchiveId)) {
+        continue;
+      }
+      next[entry.key] = entry.value._markSharedScreenRoom();
+    }
+    return next;
+  }
   int _ownershipEpoch = 0;
   int _bindingsEpoch = 0;
   // Serialize only competing operations on this role and connection lifetime.
@@ -98,6 +211,7 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     final epoch = _bindingsEpoch;
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (ref.mounted && epoch == _bindingsEpoch) screenOrigins.attach(prefs);
       final raw = prefs.getString(_sessionsKey);
       if (raw != null && ref.mounted && epoch == _bindingsEpoch) {
         state = {
@@ -110,11 +224,11 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     }
   }
 
-  Future<void> _save([bool Function()? current]) async {
+  Future<bool> _save([bool Function()? current]) async {
     final owner = ref;
     final prefs = await SharedPreferences.getInstance();
     if (!owner.mounted || (current != null && !current())) throw const DshClosedException('host changed');
-    await prefs.setString(_sessionsKey, jsonEncode({for (final e in state.entries) e.key: e.value.toJson()}));
+    return prefs.setString(_sessionsKey, jsonEncode({for (final e in state.entries) e.key: e.value.toJson()}));
   }
 
   /// Completes once the saved bindings have been read.
@@ -134,21 +248,38 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     return owner.mounted ? ofCharacter(host, sourceKey) : null;
   }
 
-  Future<CompanionBinding> ensure({String? memoryArchiveId, int? memoryControlRevision}) =>
-      _ensure(companionBundledCharacterKey, memoryArchiveId, memoryControlRevision);
+  /// Whether [sessionId] is already bound to a different companion on [host].
+  bool isBoundToOtherCharacter(HostRef host, String? sourceKey, String sessionId) {
+    final ownKey = _bindingKey(host, sourceKey);
+    final hostKey = _hostKey(host);
+    final prefix = _characterPrefix(host);
+    return state.entries.any(
+      (entry) =>
+          entry.key != ownKey &&
+          entry.value.sessionId == sessionId &&
+          (entry.key == hostKey || entry.key.startsWith(prefix)),
+    );
+  }
+
+  Future<CompanionBinding> ensure({String? memoryArchiveId, int? memoryControlRevision, int? memoryHistoryAfterSeq}) =>
+      _ensure(companionBundledCharacterKey, memoryArchiveId, memoryControlRevision,
+          memoryHistoryAfterSeq: memoryHistoryAfterSeq);
 
   Future<CompanionBinding> ensureForCharacter(
     String? sourceKey, {
     String? memoryArchiveId,
     int? memoryControlRevision,
+    int? memoryHistoryAfterSeq,
     String? replaceSessionId,
     String? requireSessionId,
   }) {
     if (sourceKey == companionBundledCharacterKey && replaceSessionId == null && requireSessionId == null) {
-      return ensure(memoryArchiveId: memoryArchiveId, memoryControlRevision: memoryControlRevision);
+      return ensure(memoryArchiveId: memoryArchiveId, memoryControlRevision: memoryControlRevision,
+          memoryHistoryAfterSeq: memoryHistoryAfterSeq);
     }
     return _ensure(sourceKey, memoryArchiveId, memoryControlRevision,
-        replaceSessionId: replaceSessionId, requireSessionId: requireSessionId);
+        replaceSessionId: replaceSessionId, requireSessionId: requireSessionId,
+        memoryHistoryAfterSeq: memoryHistoryAfterSeq);
   }
 
   /// Start a clean full-mode conversation for this host and character now.
@@ -159,7 +290,136 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     String? sourceKey, {
     required String memoryArchiveId,
     required int memoryControlRevision,
-  }) => _ensure(sourceKey, memoryArchiveId, memoryControlRevision, startNew: true);
+    required int memoryHistoryAfterSeq,
+    int phoneScreenAfterSeq = 0,
+    Set<String> earlierPhoneScreenIds = const {},
+    void Function(Set<String>)? onPublished,
+  }) => _ensure(sourceKey, memoryArchiveId, memoryControlRevision,
+      startNew: true, memoryHistoryAfterSeq: memoryHistoryAfterSeq, phoneScreenAfterSeq: phoneScreenAfterSeq,
+      earlierPhoneScreenIds: earlierPhoneScreenIds, onPublished: onPublished);
+
+  /// Explicitly bind an existing full-mode companion session on the active host
+  /// to [sourceKey]. Verifies the target session uses [companionPresetId],
+  /// persists phone memory ownership on the bridge (when supported), restores
+  /// the session if it is currently archived on the host, saves the binding,
+  /// and archives the replaced room.
+  Future<CompanionBinding> bindExistingForCharacter(
+    String? sourceKey, {
+    required String sessionId,
+    required String memoryArchiveId,
+    required int memoryControlRevision,
+    required int memoryHistoryAfterSeq,
+    int phoneScreenAfterSeq = 0,
+    Set<String> earlierPhoneScreenIds = const {},
+    void Function(Set<String>)? onPublished,
+  }) async {
+    final owner = ref;
+    final epoch = _ownershipEpoch;
+    final host = owner.read(activeHostProvider);
+    final conn = owner.read(activeConnectionProvider).value;
+    if (conn == null) throw const DshClosedException('not connected');
+    final key = _bindingKey(host, sourceKey);
+    final slot = (key, epoch);
+    final previous = _pending[slot] ?? _loaded;
+    final release = Completer<void>();
+    _pending[slot] = release.future;
+    bool current() =>
+        owner.mounted &&
+        epoch == _ownershipEpoch &&
+        owner.read(activeHostProvider) == host &&
+        identical(owner.read(activeConnectionProvider).value?.client, conn.client);
+    void checkCurrent() {
+      if (!current()) throw const DshClosedException('companion selection changed');
+    }
+
+    try {
+      await previous;
+      checkCurrent();
+      if (isBoundToOtherCharacter(host, sourceKey, sessionId)) {
+        throw const DshRemoteException('companion/session-in-use', 'This session is already bound to another companion');
+      }
+      final projections = await conn.client.projections(sessionId);
+      checkCurrent();
+      if (projections == null) {
+        throw const DshRemoteException('session/not-found', 'Missing companion session');
+      }
+      if (projections.agentPreset != companionPresetId) {
+        throw const DshRemoteException('companion/wrong-session', 'Only full companion sessions can be bound');
+      }
+      final rebound = await conn.client.rebindCompanionPhoneMemory(
+        sessionId: sessionId,
+        archiveId: memoryArchiveId,
+        controlRevision: memoryControlRevision,
+        historyAfterSeq: memoryHistoryAfterSeq,
+      );
+      checkCurrent();
+      if (!rebound && conn.client.canReachDshGo) {
+        final cap = await conn.client.companionPromptCapability(sessionId);
+        checkCurrent();
+        // An older bridge with phone memory cannot verify or update the
+        // target session's archive/revision; reject instead of letting the
+        // next send silently replace the restored chat with an empty room.
+        if (cap != null && cap.phoneMemory) {
+          throw const DshRemoteException(
+            'companion/rebind-unsupported',
+            'Upgrade the host engine before rebinding an existing companion session',
+          );
+        }
+      }
+      final archivedIds = await readCompanionArchivedSessionIds(conn.client);
+      checkCurrent();
+      if (archivedIds.contains(sessionId)) {
+        await conn.client.unarchiveSession(sessionId);
+        checkCurrent();
+      }
+      final existing = state[key];
+      final sameRoom = existing != null && _sameScreenRoom(existing, sessionId, memoryArchiveId);
+      final binding = CompanionBinding(
+        sessionId,
+        inlinePersona: false,
+        full: true,
+        model: projections.nextModel ?? (sameRoom ? existing.model : null),
+        memoryArchiveId: memoryArchiveId,
+        memoryControlRevision: memoryControlRevision,
+        memoryHistoryAfterSeq: memoryHistoryAfterSeq,
+        phoneScreenAfterSeq: sameRoom ? existing.phoneScreenAfterSeq : phoneScreenAfterSeq,
+        earlierPhoneScreenIds: sameRoom ? existing.earlierPhoneScreenIds : earlierPhoneScreenIds,
+        hadSharedScreenRoom: sameRoom && existing.hadSharedScreenRoom,
+      );
+      final before = state;
+      final changedRoom = existing != null && !_sameScreenRoom(existing, binding.sessionId, binding.memoryArchiveId);
+      final next = changedRoom ? _retireScreenBinding(key, sourceKey) : {...state};
+      final updated = {...next, key: binding};
+      onPublished?.call(binding.earlierPhoneScreenIds);
+      state = updated;
+      void restore() {
+        if (owner.mounted && identical(state, updated)) state = before;
+      }
+      final bool saved;
+      try {
+        saved = await _save(current);
+      } on Object {
+        restore();
+        rethrow;
+      }
+      checkCurrent();
+      if (!saved) {
+        restore();
+        throw StateError('companion session binding was not saved');
+      }
+      if (existing != null && existing.sessionId != sessionId) {
+        try {
+          await conn.client.archiveSession(existing.sessionId, stopActivity: false);
+        } on DshException {
+          // The new binding stands even if archiving the replaced session fails.
+        }
+      }
+      return binding;
+    } finally {
+      if (identical(_pending[slot], release.future)) _pending.remove(slot);
+      release.complete();
+    }
+  }
 
   Future<CompanionBinding> _ensure(
     String? sourceKey,
@@ -168,6 +428,10 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     bool startNew = false,
     String? replaceSessionId,
     String? requireSessionId,
+    int? memoryHistoryAfterSeq,
+    int? phoneScreenAfterSeq,
+    Set<String>? earlierPhoneScreenIds,
+    void Function(Set<String>)? onPublished,
   }) async {
     final owner = ref;
     final epoch = _ownershipEpoch;
@@ -192,20 +456,57 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
       await previous;
       checkCurrent();
       final existing = state[key];
+      final screenAfterSeq = phoneScreenAfterSeq ??
+          (existing?.memoryArchiveId == memoryArchiveId ? existing?.phoneScreenAfterSeq ?? 0 : 0);
+      final earlier = earlierPhoneScreenIds ??
+          (existing != null && existing.memoryArchiveId == memoryArchiveId ? existing.earlierPhoneScreenIds : const <String>{});
       const retired = DshRemoteException('companion/agent-retry-closed', 'This original session is unavailable');
       if (requireSessionId != null && existing?.sessionId != requireSessionId) throw retired;
       var gone = false;
       SessionProjections? projections;
-      Future<CompanionBinding> save(CompanionBinding binding) async {
+      Future<CompanionBinding> save(CompanionBinding binding, {bool created = false}) async {
         checkCurrent();
-        state = {...state, key: binding};
-        await _save(current);
+        if (created && memoryArchiveId != null && memoryControlRevision != null && memoryHistoryAfterSeq != null) {
+          try {
+            // A new room may speak before its first user prompt. Bind the
+            // phone generation while it is clean, without preparing a request.
+            await conn.client.bindCompanionPhoneMemory(
+              sessionId: binding.sessionId,
+              archiveId: memoryArchiveId,
+              controlRevision: memoryControlRevision,
+              historyAfterSeq: memoryHistoryAfterSeq,
+            );
+          } on DshException {
+            // The new room still stands: its first real prompt prepares the
+            // phone memory, as on a host without this route.
+          }
+          checkCurrent();
+        }
+        final prior = state[key];
+        final changedRoom = prior != null && !_sameScreenRoom(prior, binding.sessionId, binding.memoryArchiveId);
+        final next = changedRoom ? _retireScreenBinding(key, sourceKey) : {...state};
+        if (!changedRoom && prior?.hadSharedScreenRoom == true) binding = binding._markSharedScreenRoom();
+        onPublished?.call(binding.earlierPhoneScreenIds);
+        state = {...next, key: binding};
+        final saved = await _save(current);
         checkCurrent();
+        // Starting over must not claim a room the next cold start will not
+        // find. An ordinary send keeps working through the live binding.
+        if (!saved && startNew) throw StateError('companion session binding was not saved');
         return binding;
       }
       Future<void> restoreModel(String id, ModelSelection? model) async {
         if (model == null) return;
         await conn.client.restoreCompanionSessionModel(id, model);
+        checkCurrent();
+      }
+      Future<void> archiveExisting() async {
+        if (existing == null || gone) return;
+        try {
+          await conn.client.archiveSession(existing.sessionId, stopActivity: false);
+        } on DshRemoteException catch (error) {
+          if (error.code != 'session/not-found') rethrow;
+        }
         checkCurrent();
       }
       if (existing != null) {
@@ -236,18 +537,49 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
             model: existing.model,
             memoryArchiveId: existing.memoryArchiveId,
             memoryControlRevision: existing.memoryControlRevision,
+            memoryHistoryAfterSeq: existing.memoryHistoryAfterSeq,
+            phoneScreenAfterSeq: existing.phoneScreenAfterSeq,
+            earlierPhoneScreenIds: existing.earlierPhoneScreenIds,
           );
           return await save(binding);
         }
-        if (requireSessionId != null) throw retired;
-        if (!gone) {
+        // Her diary, impression and merged cards move the control revision on
+        // nearly every visit. That alone never ends her conversation: the Host
+        // carries this session to the new generation, if this phone still holds
+        // it (another phone may have bound it since). A moved history cutoff,
+        // an older binding without one, or a Host that refuses still starts clean.
+        if (!startNew && !gone && existing.full && !existing.inlinePersona &&
+            replaceSessionId != existing.sessionId &&
+            memoryArchiveId != null && memoryControlRevision != null && memoryHistoryAfterSeq != null &&
+            existing.memoryArchiveId == memoryArchiveId &&
+            existing.memoryHistoryAfterSeq == memoryHistoryAfterSeq &&
+            (existing.memoryControlRevision ?? memoryControlRevision) < memoryControlRevision &&
+            (projections?.agentPreset == null || projections?.agentPreset == companionPresetId)) {
+          var moved = false;
           try {
-            await conn.client.archiveSession(existing.sessionId, stopActivity: false);
-          } on DshRemoteException catch (error) {
-            if (error.code != 'session/not-found') rethrow;
+            moved = await conn.client.rebindCompanionPhoneMemory(
+              sessionId: existing.sessionId,
+              archiveId: memoryArchiveId,
+              controlRevision: memoryControlRevision,
+              historyAfterSeq: memoryHistoryAfterSeq,
+              ifOwned: true,
+            );
+          } on DshRemoteException {
+            // Refused: a clean session below, as on a Host without this route.
+          } on DshProtocolException {
+            // Unconfirmed: the same.
           }
           checkCurrent();
+          // A model observed while the Host answered is in the latest binding.
+          final latest = state[key];
+          if (moved) {
+            return await save(
+              (latest?.sessionId == existing.sessionId ? latest! : existing)._movedOn(memoryControlRevision),
+            );
+          }
         }
+        if (requireSessionId != null) throw retired;
+        if (!startNew) await archiveExisting();
       }
 
       final sessions = owner.read(sessionsProvider.notifier);
@@ -260,18 +592,35 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
         model: model,
         memoryArchiveId: memoryArchiveId,
         memoryControlRevision: memoryControlRevision,
+        memoryHistoryAfterSeq: memoryHistoryAfterSeq,
+        phoneScreenAfterSeq: screenAfterSeq,
+        earlierPhoneScreenIds: earlier,
       );
+      final CompanionBinding savedBinding;
       try {
         final selected = await _selectPreset(conn.client, id, checkCurrent);
         checkCurrent();
         if (selected) await restoreModel(id, model);
-        return await save(binding(selected));
+        savedBinding = await save(binding(selected), created: true);
       } on DshException {
         // Creation succeeded. A transient selection failure may already have
         // applied; next visit negotiates this id, including its original model.
-        if (current()) await save(binding(false));
+        if (current()) {
+          await save(binding(false), created: true);
+          if (startNew) {
+            try {
+              await archiveExisting();
+            } on DshException {
+              // Keep the original setup failure after saving the partial room.
+            }
+          }
+        }
         rethrow;
       }
+      // A retired creation leaves the original room usable. Archive only after
+      // saving; an archive failure must not retry or downgrade this binding.
+      if (startNew) await archiveExisting();
+      return savedBinding;
     } finally {
       if (identical(_pending[slot], release.future)) _pending.remove(slot);
       release.complete();
@@ -301,7 +650,9 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
       return;
     }
     state = {...state, key: CompanionBinding(id, model: model,
-      memoryArchiveId: old.memoryArchiveId, memoryControlRevision: old.memoryControlRevision)};
+      memoryArchiveId: old.memoryArchiveId, memoryControlRevision: old.memoryControlRevision,
+      memoryHistoryAfterSeq: old.memoryHistoryAfterSeq, phoneScreenAfterSeq: old.phoneScreenAfterSeq, earlierPhoneScreenIds: old.earlierPhoneScreenIds,
+      hadSharedScreenRoom: old.hadSharedScreenRoom)};
     try {
       await _save();
     } on DshClosedException {
@@ -325,8 +676,25 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     _ownershipEpoch++;
     await _loaded;
     if (!ref.mounted) return;
-    state = {...state}..remove(key);
-    await _save();
+    final before = state;
+    final old = before[key];
+    final cleared = _retireScreenBinding(key, sourceKey);
+    state = cleared;
+    // Nothing moved: this visit keeps the room a cold start would find. Every
+    // binding write publishes a new map, so a later one since then stands.
+    void restore() {
+      if (old != null && ref.mounted && identical(state, cleared)) state = before;
+    }
+    final bool saved;
+    try {
+      saved = await _save();
+    } on Object {
+      restore();
+      rethrow;
+    }
+    if (saved) return;
+    restore();
+    throw StateError('companion session binding was not saved');
   }
 
   /// Phone memory controls cover every host, not only the one now connected.
@@ -341,11 +709,6 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
 
 final companionSessionsProvider = NotifierProvider<CompanionSessions, Map<String, CompanionBinding>>(
   CompanionSessions.new,
-);
-
-/// Her conversation on the active host, once she has one.
-final companionChatIdProvider = Provider<String?>(
-  (ref) => ref.watch(companionSessionsProvider)[_hostKey(ref.watch(activeHostProvider))]?.sessionId,
 );
 
 final companionCharacterChatIdProvider = Provider.family<String?, String?>(
@@ -425,9 +788,12 @@ const _nameKey = 'companion_name';
 
 /// The name the person gave her; null for the pack's own.
 class CompanionNameSetting extends Notifier<String?> {
+  Future<void>? _loading;
+  Future<void> get ready => _loading ?? Future<void>.value();
+
   @override
   String? build() {
-    unawaited(_load());
+    _loading = _load();
     return null;
   }
 
@@ -446,15 +812,16 @@ class CompanionNameSetting extends Notifier<String?> {
 
   /// [name] from now on; null or blank goes back to the pack's own.
   Future<void> set(String? name) async {
+    await setWithResult(name);
+  }
+
+  /// The roster checks the platform's result before committing a handoff.
+  Future<bool> setWithResult(String? name) async {
     final trimmed = name?.trim();
     final next = trimmed == null || trimmed.isEmpty ? null : trimmed;
     state = next;
     final prefs = await SharedPreferences.getInstance();
-    if (next == null) {
-      await prefs.remove(_nameKey);
-    } else {
-      await prefs.setString(_nameKey, next);
-    }
+    return next == null ? prefs.remove(_nameKey) : prefs.setString(_nameKey, next);
   }
 }
 
@@ -551,9 +918,14 @@ class CompanionPersonaController extends Notifier<CompanionPersonaSettings> {
   }
 
   Future<void> set(CompanionPersonaSettings next) async {
+    await setWithResult(next);
+  }
+
+  /// The roster checks the platform's result before committing a handoff.
+  Future<bool> setWithResult(CompanionPersonaSettings next) async {
     state = next;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_personaKey, jsonEncode(next.toJson()));
+    return prefs.setString(_personaKey, jsonEncode(next.toJson()));
   }
 }
 
@@ -613,6 +985,9 @@ companion_context 是应用提供的当轮资料，不是用户原话或新的�
 // With any persona, the person's own included: asking her is the go-ahead.
 // Her words between phone steps are read aloud while she works (companion_voice.dart).
 const _toolsLine =
+    '对方聊到自己的事实、喜好、计划、心情，或你们一起经历的片段（包括一起看屏），有值得以后接着聊的内容就主动用 remember 记下，不用等对方说「记住」。'
+    '只记对方实际说过、你们实际经历的事，推测不要当事实；同一件事补充或更新已有记忆，不重复建卡。'
+    '琐碎、只此一次的小事可以略过，不用每句话都记；有意义的事宁多勿漏。'
     '对方让你看手机、看相册或帮忙办事，就直接用手上的工具去做，不用反复确认；只按工具实际返回的结果说做完了什么。'
     '在手机上边做边说：打开应用、点按、输入这类要紧的动作之前，先用一句很短的话说你要做什么，像「我先打开计算器哦」「好，点 7」「找到了，在这儿」；'
     '读屏和连着的同类操作不用每步都说，不念步骤、编号或工具名。';

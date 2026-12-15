@@ -14,7 +14,8 @@ class _Mux extends DshMux {
 }
 
 class CompanionSessionPeer extends DshClient {
-  CompanionSessionPeer(super.connection);
+  CompanionSessionPeer(super.connection, {this.snapshotLimit});
+  final int? snapshotLimit;
   late final _fakeMux = _Mux(carrier);
   final _watches = <StreamController<DshEvent>>[];
   final _bySession = <String, List<StreamController<DshEvent>>>{};
@@ -24,6 +25,7 @@ class CompanionSessionPeer extends DshClient {
   Completer<void>? releaseEcho;
   Completer<void>? releaseCommit;
   final scriptedWords = <String, String>{};
+  final committedWords = <String, String>{};
   Future<void>? holdBeforeResponse;
   final firstPrompt = Completer<void>();
   final firstTurnEnded = Completer<void>();
@@ -43,15 +45,27 @@ class CompanionSessionPeer extends DshClient {
     final controller = StreamController<DshEvent>();
     _watches.add(controller);
     _bySession.putIfAbsent(sessionId, () => []).add(controller);
-    controller.onListen = () => controller.add(
-      parseFollowFrame(sessionId, {
-        'type': 'snapshot',
-        'cursor': (records[sessionId]?.length ?? 0) - 1,
-        'records': records[sessionId] ?? [],
-        'assistantStream': {'revision': 0},
-      }),
-    );
+    controller.onListen = () => controller.add(_snapshot(sessionId));
     return controller.stream;
+  }
+
+  DshEvent _snapshot(String sessionId, {bool isResync = false}) {
+    final log = records[sessionId] ?? [];
+    final start = snapshotLimit != null && log.length > snapshotLimit! ? log.length - snapshotLimit! : 0;
+    return parseFollowFrame(sessionId, {
+      'type': 'snapshot',
+      'cursor': log.length - 1,
+      'records': [for (final event in log.skip(start)) {'event': event}],
+      'hasMore': start > 0,
+      'assistantStream': {'revision': 0},
+    }, isResync: isResync);
+  }
+
+  void resumeFollow(String sessionId) {
+    for (final watch in _bySession[sessionId] ?? <StreamController<DshEvent>>[]) {
+      watch.add(const ConnectionStateEvent(DshConnectionState.reconnecting));
+      watch.add(_snapshot(sessionId, isResync: true));
+    }
   }
 
   @override
@@ -129,7 +143,7 @@ class CompanionSessionPeer extends DshClient {
       'step': 1,
       'message': {
         'role': 'assistant',
-        'content': [{'type': 'reasoning', 'text': '不显示的内部推理'}, {'type': 'text', 'text': words}],
+        'content': [{'type': 'reasoning', 'text': '不显示的内部推理'}, {'type': 'text', 'text': committedWords[text] ?? words}],
       },
     });
     if (commit != null) {

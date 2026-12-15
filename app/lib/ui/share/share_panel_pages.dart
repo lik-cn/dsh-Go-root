@@ -1,6 +1,6 @@
 // The share panel's pages: the first one (what to share, then where it goes),
 // 「链接」 and 「文件」. 「图片」 is share_image_page.dart; 「选中消息」 the message
-// picker. docs/design/share-redesign.md §4.
+// picker.
 //
 //   分享
 //   (( 这条回复 )  选中消息   整段对话 )
@@ -15,7 +15,7 @@ import 'package:flutter/material.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../share_code/conversation_share.dart' show DecodedConversation, maxConversationFileBytes;
+import '../../share_code/conversation_share.dart' show DecodedConversation;
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
@@ -312,7 +312,7 @@ class _FileTile extends StatelessWidget {
 /// ‹ 链接
 /// (  7 天  (( 30 天 ))  永久  )
 /// 🔒 端到端加密，服务器看不到内容
-/// ┌ 🔗 go.dshtui.com/c/a1B2c3D4e5 · 11 月 24 日到期 ┐
+/// ┌ 🔗 go.chimneys.ai/c/a1B2c3D4e5 · 11 月 24 日到期 ┐
 /// (复制链接) (二维码) (分享) (停止分享)       or  [ 生成链接 ]
 ///               我的分享链接
 /// ```
@@ -512,7 +512,7 @@ class _ShareLinkPageState extends State<ShareLinkPage> {
       );
     }
     final String? error =
-        model.error ?? (tooLarge ? l10n.viewShareTooLarge(maxConversationFileBytes ~/ (1024 * 1024)) : null);
+        model.error ?? (tooLarge ? l10n.viewShareTooLarge(built!.sizeLimit ~/ (1024 * 1024)) : null);
     return SharePageLayout(
       title: l10n.viewShareLink,
       top: top,
@@ -612,7 +612,7 @@ class _ShareFilePageState extends State<ShareFilePage> {
     final progress = model.progress;
     final String? error =
         model.error ??
-        (model.fileTooLarge ? l10n.viewShareTooLarge(maxConversationFileBytes ~/ (1024 * 1024)) : null);
+        (model.fileTooLarge ? l10n.viewShareTooLarge(built!.sizeLimit ~/ (1024 * 1024)) : null);
     return SharePageLayout(
       title: l10n.viewShareAsFile,
       top: top,

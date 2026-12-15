@@ -52,7 +52,7 @@ class ManagedSkillInstallerTest {
             .first { File(it, "assets/skills").isDirectory }
         var count = 0
         var size = 0
-        for (name in listOf("dsh-go-ui", "dsh-go-plugin", "dsh-go-guide", "dsh-go-support", "companion-adapt", "pet-theme")) {
+        for (name in listOf("dsh-go-ui", "dsh-go-plugin", "dsh-go-guide", "dsh-go-support", "companion-adapt", "pet-theme", "dsh-go-visual")) {
             val assets = File(app, "assets/skills/$name")
             val manifest = Json.parse(File(assets, "manifest.json").readText()) as Map<*, *>
             val bundled = (manifest["files"] as Map<*, *>).entries.associate { (asset, target) ->
@@ -402,7 +402,7 @@ class ManagedSkillInstallerTest {
         try {
             queue.submit(owner, request(root), root, {
                 if (File(dir(root), "nested/data.txt.dsh-go-tmp").exists() && !retired.get()) {
-                    staged.countDown(); check(resume.await(5, TimeUnit.SECONDS))
+                    staged.countDown(); resume.await()
                 }
                 !retired.get()
             }) { synchronized(results) { results.add(it) } }

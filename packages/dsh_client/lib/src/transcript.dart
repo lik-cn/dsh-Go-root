@@ -57,6 +57,7 @@ final class AssistantChatItem extends ChatItem {
     this.streaming = false,
     this.interrupted = false,
     this.isFinalAnswer = false,
+    this.screenLine = false,
     this.usage,
     this.model,
     this.rowKey,
@@ -80,6 +81,9 @@ final class AssistantChatItem extends ChatItem {
 
   /// The committed message contains explicitly marked final-answer text.
   final bool isFinalAnswer;
+
+  /// An already spoken companion screen line committed without another model request.
+  final bool screenLine;
   final TokenUsage? usage;
   final String? model;
 
@@ -113,6 +117,8 @@ final class ToolChatItem extends ChatItem {
     required this.arguments,
     required this.status,
     this.seq,
+    this.callSeq,
+    this.phoneRunId,
     this.resultParts = const [],
     this.failure,
     this.approvalOutcome,
@@ -127,6 +133,11 @@ final class ToolChatItem extends ChatItem {
   final String arguments;
   final ToolStatus status;
   final int? seq;
+
+  /// The actual `tool/call` event, distinct even when the provider reuses an ID.
+  /// Null before dispatch or when an item is constructed without a call event.
+  final int? callSeq;
+  final String? phoneRunId;
   final List<Part> resultParts;
   final ToolFailure? failure;
   final ApprovalOutcome? approvalOutcome;
@@ -138,7 +149,11 @@ final class ToolChatItem extends ChatItem {
   String get resultText => resultParts.whereType<TextPart>().map((p) => p.text).join();
 
   @override
-  String get key => 't$callId';
+  String get key => name == 'mcp__phone__task' && seq != null
+      ? 'phone-call:$seq:$callId'
+      : callSeq == null
+      ? 't$callId'
+      : 'tool-call:$callSeq:$callId';
 }
 
 /// Turn-level notices: errors, cancellation, retries, max-tokens.
@@ -176,6 +191,12 @@ class ChatTranscript {
   List<TurnTrace>? _traces;
   List<TurnTrace> _previousTraces = const [];
   List<TurnTrace>? _completedTracePrefix;
+  int? _traceCursor;
+  _TurnTracer? _activeTracer;
+  int _logEpoch = 0;
+  late final SessionLogView _eventsView = SessionLogView._(this);
+  Map<String, ApprovalRequest>? _pendingApprovalsView;
+  Map<String, UserQuestionRequest>? _pendingQuestionsView;
   ({List<TodoItem>? todos})? _todos;
   ({GoalProjection? goal})? _goal;
   bool? _runningOverride;
@@ -190,12 +211,18 @@ class ChatTranscript {
   DshConnectionState? connectionState;
 
   String? get title => _title ?? projections.title;
+
+  /// Continuation eligibility carried by the latest complete follow snapshot.
+  /// Live eligibility changes arrive separately on `session/control`.
+  int? get conversationContinuation => projections.conversationContinuation;
   int? get oldestSeq => _log.isEmpty ? null : _log.firstKey();
   int? get newestSeq => _log.isEmpty ? null : _log.lastKey();
 
   /// Pending approvals for this session, keyed by eventId.
-  Map<String, ApprovalRequest> get pendingApprovals => Map.unmodifiable(_approvals);
-  Map<String, UserQuestionRequest> get pendingQuestions => Map.unmodifiable(_questions);
+  Map<String, ApprovalRequest> get pendingApprovals =>
+      _pendingApprovalsView ??= _approvals.isEmpty ? const {} : Map.unmodifiable(_approvals);
+  Map<String, UserQuestionRequest> get pendingQuestions =>
+      _pendingQuestionsView ??= _questions.isEmpty ? const {} : Map.unmodifiable(_questions);
 
   /// Prompts accepted by the Host but not yet in the transcript: steering
   /// messages (picked up at the running turn's next step) first, then those
@@ -213,13 +240,14 @@ class ChatTranscript {
     int? lastStart;
     int? lastEnd;
     for (final event in _log.values) {
-      if (event is TurnStartedEvent) lastStart = event.seq;
+      // A bounded opening can lose turn/start while retaining later step starts.
+      if (event is TurnStartedEvent || event is StepStartedEvent) lastStart = event.seq;
       if (event is TurnEndedEvent) lastEnd = event.seq;
     }
     return _derivedRunning = lastStart != null && (lastEnd == null || lastEnd < lastStart);
   }
 
-  Iterable<SessionLogEvent> get events => _log.values;
+  Iterable<SessionLogEvent> get events => _eventsView;
 
   /// Loaded events at or after [seq], in sequence order.
   Iterable<SessionLogEvent> eventsFrom(int seq) => _traceEventsAfter(seq - 1);
@@ -230,12 +258,29 @@ class ChatTranscript {
 
   List<TurnTrace> _buildTraces() {
     final prefix = _completedTracePrefix;
-    final traces = prefix == null || prefix.isEmpty
-        ? traceTurns(_log.values, reuse: _previousTraces)
-        : [...prefix, ...traceTurns(_traceEventsAfter(prefix.last.endSeq!), reuse: _previousTraces)];
+    final cursor = _traceCursor;
+    final rebuild = prefix == null || cursor == null;
+    final folded = _traceTurns(
+      rebuild ? _log.values : _traceEventsAfter(cursor),
+      reuse: rebuild ? _previousTraces : const [],
+      current: rebuild ? null : _activeTracer,
+    );
+    final traces = rebuild ? folded.traces : [...prefix, ...folded.traces];
+    _activeTracer = folded.active;
+    _traceCursor = _log.isEmpty ? null : _log.lastKey();
     // Own this list: callers may mutate the growable result returned by turns.
-    // An implicit interrupted turn has no endSeq and cannot bound a prefix.
-    _completedTracePrefix = traces.takeWhile((trace) => trace.endSeq != null).toList(growable: false);
+    // Every turn before an open tail (or every turn when none is running) is
+    // permanently closed under strictly appended events, including an earlier
+    // turn closed implicitly by a later turn/start without turn/end.
+    if (traces.isEmpty) {
+      _completedTracePrefix = const [];
+    } else if (folded.active == null) {
+      _completedTracePrefix = List<TurnTrace>.of(traces, growable: false);
+    } else {
+      _completedTracePrefix = traces.length > 1
+          ? List<TurnTrace>.of(traces.getRange(0, traces.length - 1), growable: false)
+          : const [];
+    }
     return traces;
   }
 
@@ -269,21 +314,25 @@ class ChatTranscript {
   }
 
   void _logChanged({SessionLogEvent? appended}) {
+    final affectsItems = appended == null || _DurableFold.folds(appended, showSyntheticUserMessages);
     if (appended == null) {
+      _logEpoch++;
       _completedTracePrefix = null;
+      _traceCursor = null;
+      _activeTracer = null;
       _durableFold = null;
       _durableTail.clear();
       _derivedRunning = null;
     } else {
-      if (_durableFold != null) _durableTail.add(appended);
+      if (_durableFold != null && affectsItems) _durableTail.add(appended);
       if (_derivedRunning != null) {
-        if (appended is TurnStartedEvent) _derivedRunning = true;
+        if (appended is TurnStartedEvent || appended is StepStartedEvent) _derivedRunning = true;
         if (appended is TurnEndedEvent) _derivedRunning = false;
       }
     }
     // An appended event the fold ignores (turn start, usage, model, title…)
     // keeps the built items, and the list: nothing shown changed.
-    if (appended == null || _DurableFold.folds(appended, showSyntheticUserMessages)) {
+    if (affectsItems) {
       _durable = null;
       _items = null;
     }
@@ -305,14 +354,23 @@ class ChatTranscript {
     if (_items case final cached?) return cached;
     // A draft shares its step's row key with the message it commits to; keys stay unique when a step
     // is already committed or has more than one live attempt (the latest keeps the key).
-    final latest = {for (final draft in _drafts.values) draft.rowKey: draft};
-    for (final item in durable.whereType<AssistantChatItem>()) {
-      latest.remove(item.key);
+    final committedKeys = _durableFold!.messageKeys;
+    final List<ChatItem> tail;
+    if (_drafts.length == 1) {
+      final draft = _drafts.values.single;
+      tail = draft.items(useRowKey: !committedKeys.contains(draft.rowKey));
+    } else {
+      final latest = <String, _Draft>{};
+      for (final draft in _drafts.values) {
+        if (!committedKeys.contains(draft.rowKey)) {
+          latest[draft.rowKey] = draft;
+        }
+      }
+      tail = [
+        for (final draft in _drafts.values) ...draft.items(useRowKey: identical(latest[draft.rowKey], draft)),
+      ];
     }
-    return _items = [
-      ...durable,
-      for (final draft in _drafts.values) ...draft.items(useRowKey: identical(latest[draft.rowKey], draft)),
-    ];
+    return _items = LiveChatItems._(durable, tail);
   }
 
   /// Applies one event; returns `true` when [items] may have changed.
@@ -390,19 +448,28 @@ class ChatTranscript {
         return true;
       case ApprovalRequestedEvent(:final request):
         _approvals[request.eventId] = request;
+        _pendingApprovalsView = null;
         _durable = null;
         _items = null;
         return true;
       case UserQuestionRequestedEvent(:final request):
         _questions[request.eventId] = request;
+        _pendingQuestionsView = null;
         return true;
       case HostRequestCancelledEvent(:final eventId):
-        final removed = _approvals.remove(eventId) != null || _questions.remove(eventId) != null;
-        if (removed) {
+        if (_approvals.remove(eventId) != null) {
+          _pendingApprovalsView = null;
           _durable = null;
           _items = null;
+          return true;
         }
-        return removed;
+        if (_questions.remove(eventId) != null) {
+          _pendingQuestionsView = null;
+          _durable = null;
+          _items = null;
+          return true;
+        }
+        return false;
       case SessionStatusEvent(:final running):
         _runningOverride = running;
         return true;
@@ -473,6 +540,87 @@ class ChatTranscript {
   };
 }
 
+/// Read-only view of a [ChatTranscript]'s durable log, ordered by `seq`.
+///
+/// Tracks [epoch] (incremented whenever existing events may have been replaced,
+/// prepended, or cleared) and exposes O(log N + k) tail iteration so incremental
+/// folds can skip already-scanned history on strict appends.
+final class SessionLogView extends IterableBase<SessionLogEvent> {
+  SessionLogView._(this._transcript);
+
+  final ChatTranscript _transcript;
+
+  /// Changes whenever the log is reset, prepended, or receives an out-of-order
+  /// or replacement event. Unchanged across strictly appended events.
+  int get epoch => _transcript._logEpoch;
+
+  /// Highest loaded `seq`, or null when empty.
+  int? get newestSeq => _transcript.newestSeq;
+
+  /// Events strictly after [seq], in sequence order.
+  Iterable<SessionLogEvent> eventsAfter(int seq) => _transcript._traceEventsAfter(seq);
+
+  /// Events at or after [seq], in sequence order.
+  Iterable<SessionLogEvent> eventsFrom(int seq) => _transcript.eventsFrom(seq);
+
+  @override
+  Iterator<SessionLogEvent> get iterator => _transcript._log.values.iterator;
+
+  @override
+  int get length => _transcript._log.length;
+
+  @override
+  bool get isEmpty => _transcript._log.isEmpty;
+
+  @override
+  bool get isNotEmpty => _transcript._log.isNotEmpty;
+
+  @override
+  SessionLogEvent get first {
+    final key = _transcript._log.firstKey();
+    if (key == null) throw StateError('No element');
+    return _transcript._log[key]!;
+  }
+
+  @override
+  SessionLogEvent get last {
+    final key = _transcript._log.lastKey();
+    if (key == null) throw StateError('No element');
+    return _transcript._log[key]!;
+  }
+}
+
+/// Composite live [ChatTranscript.items] snapshot pairing an immutable durable
+/// prefix with the current streaming draft tail without copying the prefix on
+/// every chunk.
+final class LiveChatItems extends ListBase<ChatItem> {
+  LiveChatItems._(this._durable, this._drafts);
+
+  final List<ChatItem> _durable;
+  final List<ChatItem> _drafts;
+
+  /// Number of durable items before the live draft tail.
+  int get durableLength => _durable.length;
+
+  /// Whether [other] shares the exact same durable prefix list instance.
+  bool sharesDurablePrefix(LiveChatItems other) => identical(_durable, other._durable);
+
+  @override
+  int get length => _durable.length + _drafts.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('read-only');
+
+  @override
+  ChatItem operator [](int index) {
+    final cut = _durable.length;
+    return index < cut ? _durable[index] : _drafts[index - cut];
+  }
+
+  @override
+  void operator []=(int index, ChatItem value) => throw UnsupportedError('read-only');
+}
+
 // Folded prefix of the log, extended by strictly appended events. Tools stay global:
 // late results and approvals can still update a row from an ended turn.
 class _DurableFold {
@@ -481,7 +629,9 @@ class _DurableFold {
   final bool showSyntheticUserMessages;
   final items = <Object>[];
   final tools = <String, _ToolBuilder>{};
-  final approvalCalls = <String, String>{};
+  final callsBySeq = <int, _ToolBuilder>{};
+  final splitCallIds = <String>{};
+  final approvalCalls = <String, ({String callId, _ToolBuilder? owner})>{};
   final messageKeys = <String>{};
   final unresolved = <_ToolBuilder>{};
 
@@ -490,7 +640,7 @@ class _DurableFold {
     UserMessageEvent() => event.isHumanPrompt || showSyntheticUserMessages,
     AssistantMessageEvent() ||
     ToolCallEvent() ||
-    ToolResultEvent() ||
+    ToolResultEvent(isSurfaceReplacement: false) ||
     ApprovalAskedEvent(callId: _?) ||
     ApprovalDecidedEvent() ||
     TurnEndedEvent() ||
@@ -498,13 +648,21 @@ class _DurableFold {
     _ => false,
   };
 
-  _ToolBuilder tool(String callId, String name, String arguments, int seq) {
-    return tools.putIfAbsent(callId, () {
-      final builder = _ToolBuilder(callId, name, arguments, seq);
-      items.add(_ToolPlaceholder(builder));
-      unresolved.add(builder);
-      return builder;
-    });
+  _ToolBuilder tool(String callId, String name, String arguments, int seq, {bool start = false}) {
+    final previous = tools[callId];
+    // An advertised call and its dispatch share a builder; a later start is a new invocation.
+    if (previous != null && !(start && previous.dispatched)) return previous;
+    if (previous != null) splitCallIds.add(callId);
+    final builder = _ToolBuilder(callId, name, arguments, seq);
+    tools[callId] = builder;
+    items.add(_ToolPlaceholder(builder));
+    unresolved.add(builder);
+    return builder;
+  }
+
+  _ToolBuilder? approvalOwner(String callId) {
+    if (!splitCallIds.contains(callId)) return tools[callId];
+    return unresolved.where((builder) => builder.callId == callId).singleOrNull;
   }
 
   void apply(SessionLogEvent event) {
@@ -525,6 +683,8 @@ class _DurableFold {
       case AssistantMessageEvent(:final message):
         final text = message.text;
         final reasoning = message.reasoning;
+        final screenLine = message.id.startsWith('screen:');
+        final saidAt = screenLine ? asEpochMs(event.data['saidAtUtc']) : null;
         if (text.trim().isNotEmpty || reasoning.trim().isNotEmpty || event.interrupted) {
           final rowKey = 'm${event.turn}.${event.step}';
           items.add(
@@ -532,33 +692,51 @@ class _DurableFold {
               id: 'a${event.seq}',
               rowKey: messageKeys.add(rowKey) ? rowKey : null,
               seq: event.seq,
-              time: event.time,
+              time: saidAt ?? event.time,
               text: text,
               reasoning: reasoning,
               interrupted: event.interrupted,
               isFinalAnswer: message.isFinalAnswer,
+              screenLine: screenLine,
               usage: event.usage,
               model: message.source.model,
             ),
           );
         }
         for (final call in message.toolCalls) {
-          tool(call.id, call.name, call.arguments, event.seq);
+          tool(call.id, call.name, call.arguments, event.seq, start: true);
         }
       case ToolCallEvent():
-        tool(event.callId, event.name, event.arguments, event.seq).dispatched = true;
-      case ToolResultEvent():
-        final builder = tool(event.callId, 'tool', '', event.seq);
+        final builder = tool(event.callId, event.name, event.arguments, event.seq, start: true)
+          ..dispatched = true
+          ..callSeq = event.seq;
+        callsBySeq[event.seq] = builder;
+        if (event.name == 'mcp__phone__task') {
+          builder.phoneRunId = event.phoneRunId;
+        }
+      case ToolResultEvent(isSurfaceReplacement: false):
+        final referenced = callsBySeq[event.callSeq];
+        if (referenced != null && referenced.callId != event.callId) break;
+        // A result whose start is paged out must not settle another call with the same provider ID.
+        final current = tools[event.callId];
+        if (referenced == null && (current?.phoneRunId != null || (event.callSeq != null && current != null))) {
+          break;
+        }
+        final builder = referenced ?? tool(event.callId, 'tool', '', event.seq);
         unresolved.remove(builder);
         builder
           ..result = event
           ..dispatched = true;
       case ApprovalAskedEvent(:final callId?):
-        approvalCalls[event.approvalId] = callId;
-        tools[callId]?.approvalAsked = true;
+        final owner = approvalOwner(callId);
+        approvalCalls[event.approvalId] = (callId: callId, owner: owner);
+        owner?.approvalAsked = true;
       case ApprovalDecidedEvent():
-        final callId = approvalCalls[event.approvalId];
-        if (callId != null) tools[callId]?.approvalOutcome = event.outcome;
+        final asked = approvalCalls[event.approvalId];
+        if (asked != null) {
+          final owner = asked.owner ?? (splitCallIds.contains(asked.callId) ? null : tools[asked.callId]);
+          owner?.approvalOutcome = event.outcome;
+        }
       case TurnEndedEvent(:final reason):
         for (final builder in unresolved) {
           builder.turnEnded = true;
@@ -583,13 +761,16 @@ class _DurableFold {
   }
 
   List<ChatItem> build(Iterable<ApprovalRequest> approvals) {
-    final pendingByCall = {
-      for (final request in approvals)
-        if (request.callId != null) request.callId!: request,
-    };
+    final pendingByOwner = <_ToolBuilder, ApprovalRequest>{};
+    for (final request in approvals) {
+      final callId = request.callId;
+      if (callId == null) continue;
+      final owner = approvalOwner(callId);
+      if (owner != null) pendingByOwner[owner] = request;
+    }
     return [
       for (final item in items)
-        if (item is _ToolPlaceholder) item.builder.build(pendingByCall[item.builder.callId]) else item as ChatItem,
+        if (item is _ToolPlaceholder) item.builder.build(pendingByOwner[item.builder]) else item as ChatItem,
     ];
   }
 }
@@ -606,6 +787,8 @@ class _ToolBuilder {
   final String name;
   final String arguments;
   final int seq;
+  String? phoneRunId;
+  int? callSeq;
   bool dispatched = false;
   bool approvalAsked = false;
   bool turnEnded = false;
@@ -630,9 +813,13 @@ class _ToolBuilder {
     } else {
       status = ToolStatus.running;
     }
+    final itemSeq = name == 'mcp__phone__task' ? callSeq ?? seq : seq;
     final built = _item;
     if (built != null &&
         built.status == status &&
+        built.phoneRunId == phoneRunId &&
+        built.seq == itemSeq &&
+        built.callSeq == callSeq &&
         identical(_itemResult, result) &&
         // Read from the event's data each time, not kept with it.
         identical(built.meta, result?.meta) &&
@@ -646,7 +833,9 @@ class _ToolBuilder {
       name: name,
       arguments: arguments,
       status: status,
-      seq: seq,
+      seq: itemSeq,
+      callSeq: callSeq,
+      phoneRunId: phoneRunId,
       resultParts: result?.message.parts ?? const [],
       failure: result?.failure,
       approvalOutcome: approvalOutcome,
@@ -1024,13 +1213,13 @@ class TurnTrace {
   }
 }
 
-extension<T> on Iterable<T> {
+extension<T> on List<T> {
   T? lastWhereOrNull(bool Function(T) test) {
-    T? found;
-    for (final value in this) {
-      if (test(value)) found = value;
+    for (var index = length - 1; index >= 0; index--) {
+      final value = this[index];
+      if (test(value)) return value;
     }
-    return found;
+    return null;
   }
 }
 
@@ -1052,13 +1241,19 @@ extension<T> on Iterable<T> {
 ///
 /// [reuse]: earlier traces; finished turns with the same start and end are
 /// returned as the same instance (durable events never change).
-List<TurnTrace> traceTurns(Iterable<SessionLogEvent> events, {List<TurnTrace> reuse = const []}) {
+List<TurnTrace> traceTurns(Iterable<SessionLogEvent> events, {List<TurnTrace> reuse = const []}) =>
+    _traceTurns(events, reuse: reuse).traces;
+
+({List<TurnTrace> traces, _TurnTracer? active}) _traceTurns(
+  Iterable<SessionLogEvent> events, {
+  List<TurnTrace> reuse = const [],
+  _TurnTracer? current,
+}) {
   final finished = {
     for (final trace in reuse)
       if (!trace.running) trace.startSeq: trace,
   };
   final out = <TurnTrace>[];
-  _TurnTracer? current;
   int? skipThrough;
   for (final event in events) {
     if (skipThrough != null) {
@@ -1087,7 +1282,7 @@ List<TurnTrace> traceTurns(Iterable<SessionLogEvent> events, {List<TurnTrace> re
     tracer.apply(event);
   }
   if (current != null) out.add(current.running());
-  return out;
+  return (traces: out, active: current);
 }
 
 class _OpenTool {
@@ -1184,12 +1379,11 @@ class _TurnTracer {
       case ToolResultEvent(:final callId):
         final tool = tools.remove(callId);
         if (tool == null) break;
-        for (final entry in approvals.entries.toList()) {
-          if (entry.value.event.callId == callId) {
-            spans.add(_approvalSpan(entry.value, event.time, cutShort: true));
-            approvals.remove(entry.key);
-          }
-        }
+        approvals.removeWhere((_, asked) {
+          if (asked.event.callId != callId) return false;
+          spans.add(_approvalSpan(asked, event.time, cutShort: true));
+          return true;
+        });
         spans.add(_toolSpan(tool, end: event.time, failed: event.isError));
         boundary = event.time;
       case StepEndedEvent() || UserMessageEvent():
@@ -1287,7 +1481,7 @@ class _TurnTracer {
   }
 
   static List<TraceSpan> _ordered(List<TraceSpan> spans) {
-    final sorted = [...spans]
+    final sorted = spans
       ..sort((a, b) {
         final byStart = a.start.compareTo(b.start);
         if (byStart != 0) return byStart;

@@ -1,10 +1,11 @@
 // Synthetic MCP peer: no phone access. Only tests consume the echoed metadata.
-import { closeSync, openSync } from 'node:fs';
+import { appendFileSync, closeSync, openSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 // `--first-end=<exit|refuse|drop>:<marker>`: the first run end this fixture sees across reconnected
 // processes (claimed by creating the marker) is lost before any ACK, or answered with a peer error.
 const firstEnd = process.argv.find(arg => arg.startsWith('--first-end='))?.slice('--first-end='.length);
+const acceptedCall = process.argv.find(arg => arg.startsWith('--accepted-call='))?.slice('--accepted-call='.length);
 const claimFirstEnd = () => {
   if (firstEnd === undefined) return undefined;
   const split = firstEnd.indexOf(':');
@@ -34,9 +35,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'tools/list':
       result = { tools: button ? [{ name: 'tap', description: 'Press the synthetic button', inputSchema: {
         type: 'object', properties: { screen: { type: 'string' }, id: { type: 'integer' } }, required: ['screen', 'id'],
-      } }] : [{ name: 'screen', description: 'Synthetic caller probe', inputSchema: { type: 'object' } }] };
+      } }] : ['screen', 'task'].map(name => ({ name, description: 'Synthetic caller probe', inputSchema: { type: 'object' } })) };
       break;
     case 'tools/call':
+      if (acceptedCall !== undefined && request.params.name === 'task' && request.params.arguments?.goal === 'accepted-once') {
+        appendFileSync(acceptedCall, JSON.stringify({ pid: process.pid, callId: request.params._meta?.['dsh-go/phone-caller']?.callId }) + '\n');
+        process.exit(0); // The effect was accepted before the transport lost its response.
+      }
       if (button) {
         const { name, arguments: args, _meta } = request.params;
         const accepted = name === 'tap' && args?.screen === 'fixture' && args?.id === 1 && ++presses === 1;

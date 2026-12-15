@@ -1,14 +1,19 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dsh_app/companion/companion_pack.dart';
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/pets/pet_library.dart';
+import 'package:dsh_app/ui/workshop/workshop_text.dart';
 import 'package:dsh_app/workshop/workshop_client.dart';
 import 'package:dsh_app/workshop/workshop_models.dart';
 import 'package:dsh_app/workshop/workshop_receipt.dart';
 import 'package:dsh_app/workshop/workshop_repository.dart';
+import 'package:flutter/services.dart' show StandardMessageCodec, rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../update/support.dart' show fileRoute;
 import 'support.dart';
 
 class _ObservedPackages extends LocalWorkshopPackages {
@@ -71,6 +76,70 @@ void main() {
   File companionReceiptFile() => File('${companion.pack.path}/$workshopReceiptName');
   WorkshopReceipt receipt(String kind, String id) => WorkshopReceipt(kind: kind, id: id,
     version: '1.0.0', sha256: workshopMeta(kind: kind, id: id)['sha256'] as String, origin: workshopTestOrigin);
+
+  void bundledPack(File? zip) {
+    final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    const manifest = 'AssetManifest.bin';
+    rootBundle.evict(manifest);
+    messenger.setMockMessageHandler('flutter/assets', (message) async {
+      final key = utf8.decode(Uint8List.sublistView(message!));
+      if (key == manifest) {
+        return const StandardMessageCodec().encodeMessage({
+          if (zip != null) companionBundledPack: [{'asset': companionBundledPack}],
+        });
+      }
+      if (key == companionBundledPack && zip != null) return ByteData.sublistView(await zip.readAsBytes());
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMessageHandler('flutter/assets', null);
+      rootBundle.evict(manifest);
+    });
+  }
+
+  WorkshopEntry offer(String kind, File archive) {
+    final bytes = archive.readAsBytesSync();
+    final entry = WorkshopEntry.fromJson(workshopEntryJson(metadata: workshopMeta(kind: kind, bytes: bytes)));
+    http.route = (_, url, headers, _) => url.path.endsWith('.json')
+      ? workshopJsonResponse(workshopCatalogJson(entries: [entry.toJson()]))
+      : fileRoute(bytes)(url, headers);
+    return entry;
+  }
+
+  for (final bundled in [false, true]) {
+    test(bundled ? 'a bundled runtime lets the first workshop companion install'
+        : 'a missing runtime stops the archive download until a full pack is imported', () async {
+      final full = workshopZip(temp, {...workshopRuntime(), ...workshopCharacter()});
+      bundledPack(bundled ? full : null);
+      final entry = offer('companion', workshopZip(temp, workshopCharacter()));
+      final archives = http.requests.where((r) => r.url.path == entry.metadata.archivePath);
+      if (!bundled) {
+        await expectLater(repository.install(entry), workshopError('workshop_runtime_missing'));
+        expect(archives, isEmpty);
+        await companion.install(full.path);
+      }
+      final result = await repository.install(entry);
+      expect(archives, hasLength(1));
+      expect((await companion.workshopReceipt())?.same(result.receipt), isTrue);
+    });
+  }
+
+  test('a pet can be downloaded without a companion runtime or bundled pack', () async {
+    bundledPack(null);
+    final entry = offer('pet', workshopZip(temp, {'pack.json': utf8.encode(jsonEncode(workshopPet())), 'idle.png': workshopPng()}));
+    final result = await repository.install(entry);
+    expect(result.localId, 'user-cat');
+  });
+
+  test('the missing runtime message names the full-pack import action in both languages', () {
+    for (final locale in AppLocale.supported) {
+      final l10n = lookupL10n(locale);
+      final message = workshopErrorLine(l10n, 'workshop_runtime_missing');
+      expect(message, contains(l10n.companionPackNoRuntime));
+      expect(message, contains(l10n.companionTitle));
+      expect(message, contains(l10n.companionSetupImport));
+    }
+  });
 
   Future<void> seed({bool trackedCompanion = true}) async {
     final pet = workshopZip(temp, {'pack.json': utf8.encode(jsonEncode(workshopPet(id: 'dog'))), 'idle.png': workshopPng()});
@@ -152,6 +221,61 @@ void main() {
       expect(petFolder().existsSync(), isFalse);
       expect(companion.pack.existsSync(), isTrue);
       expect(companionReceiptFile().readAsBytesSync(), before);
+      expect(http.requests, isEmpty);
+    });
+  }
+
+  for (final change in ['update', 'unchanged', 'no longer shelved']) {
+    test('shelved Workshop uninstall checks the observed receipt after $change', () async {
+      await seed(trackedCompanion: false);
+      final archive = workshopZip(temp, workshopCharacter(name: 'Original companion'));
+      final original = WorkshopReceipt(
+        kind: 'companion', id: 'character', version: '1.0.0', origin: workshopTestOrigin,
+        sha256: workshopMeta(bytes: archive.readAsBytesSync())['sha256'] as String,
+      );
+      await packages.install(archive, original, replaceExisting: true);
+      final neighbor = workshopZip(temp, {...workshopRuntime(), ...workshopCharacter(name: 'Neighbor')});
+      await companion.install(neighbor.path);
+      final neighborKey = (await companion.characterKey())!;
+      Future<WorkshopInstalled> listed() async => (await repository.installed())
+          .whereType<WorkshopInstalled>().singleWhere((row) => row.receipt.kind == 'companion');
+      final first = await listed();
+      expect(first.localId, isNot('companion'));
+      expect(first.receipt.same(original), isTrue);
+      if (change == 'update') {
+        final zip = workshopZip(temp, workshopCharacter(name: 'Updated companion'));
+        final updated = WorkshopReceipt(
+          kind: original.kind, id: original.id, origin: original.origin, version: '1.1.0',
+          sha256: workshopMeta(bytes: zip.readAsBytesSync())['sha256'] as String,
+        );
+        await packages.install(zip, updated, replaceExisting: true);
+        await companion.activate(neighborKey);
+        final replacement = await listed();
+        expect(replacement.localId, first.localId);
+        expect(replacement.receipt.same(updated), isTrue);
+        String? rejected;
+        try {
+          await repository.uninstall(first);
+        } on WorkshopException catch (error) {
+          rejected = error.code;
+        }
+        final survivors = (await repository.installed()).whereType<WorkshopInstalled>();
+        final kept = survivors.any((row) => row.receipt.same(updated));
+        expect((rejected, kept), ('workshop_install_conflict', true));
+        await repository.uninstall(replacement);
+      } else if (change == 'no longer shelved') {
+        final key = (await companion.roster()).singleWhere((entry) => entry.workshop != null).key;
+        await companion.activate(key);
+        await expectLater(repository.uninstall(first), workshopError('workshop_install_conflict'));
+        expect((await listed()).receipt.same(original), isTrue);
+        expect(await companion.characterKey(), key);
+        return;
+      } else {
+        await repository.uninstall(first);
+      }
+      expect((await repository.installed()).whereType<WorkshopInstalled>().where((row) => row.receipt.kind == 'companion'), isEmpty);
+      expect(await companion.characterKey(), neighborKey);
+      expect((await pets.workshopReceipt('user-dog'))!.same(receipt('pet', 'dog')), isTrue);
       expect(http.requests, isEmpty);
     });
   }

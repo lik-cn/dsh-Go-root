@@ -4,6 +4,7 @@
 // [ReasoningTranslation] per reasoning block.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
@@ -20,15 +21,23 @@ String get reasoningUiLanguage => AppLocale.current.languageCode;
 /// a thinking block is open (auto-dispose), so a bundle switched on later
 /// shows up on the next open.
 final cotTranslationProvider = FutureProvider.autoDispose<CotTranslationLimits?>((ref) async {
+  const endpoint = 'cotTranslation/limits';
   final client = ref.watch(activeConnectionProvider).value?.client;
-  if (client == null) return null;
+  if (client == null || !client.supportsEndpoint(endpoint)) return null;
   try {
     final limits = await client.cotTranslationLimits();
     return limits.usable ? limits : null;
-  } catch (_) {
-    return null;
+  } on Object catch (error) {
+    if (client.isOptionalEndpointAbsent(error, endpoint)) return null;
+    // A disabled bundle has no Gateway lookup, not a failed translation.
+    if (error is DshRemoteException &&
+        error.code == 'gateway/lookup-not-found' &&
+        (error.details.isEmpty || error.details['endpoint'] == endpoint)) {
+      return null;
+    }
+    rethrow;
   }
-});
+}, retry: (_, _) => null);
 
 /// Translates one fragment with [limits]' accepted provider and language.
 typedef ReasoningTranslator = Future<String> Function(
@@ -62,11 +71,49 @@ bool reasoningNeedsTranslation(String text, String target) {
   // distinguished from Chinese by script alone.
   final cjk = _reasoningHan.allMatches(text).length;
   final words = _reasoningLatinWords.allMatches(text).length;
-  return target.toLowerCase().startsWith('zh') ? words > cjk : cjk > words;
+  if (!target.toLowerCase().startsWith('zh')) return cjk > words;
+  if (words > cjk) return true;
+  if (words < 2) return false;
+
+  // In a mostly Chinese block, only English prose supplies an extra offer.
+  var lines = _reasoningProseLines(text);
+  if (text.contains(r'$$') || text.contains(r'\[')) {
+    // Display formulas can span lines. Exclude code first so quoted delimiters
+    // cannot turn the English paragraph between two examples into a formula.
+    lines = LineSplitter.split(lines.join('\n').replaceAll(_reasoningDisplayMath, '\n'));
+  }
+  return lines.any(
+    (line) =>
+        _reasoningLatinPhrase.hasMatch(line) &&
+        _reasoningLatinWords.allMatches(line).length > _reasoningHan.allMatches(line).length,
+  );
+}
+
+Iterable<String> _reasoningProseLines(String text) sync* {
+  String? fence;
+  for (final line in LineSplitter.split(text)) {
+    final marker = _reasoningFence.firstMatch(line);
+    if (marker != null) {
+      final run = marker[1]!;
+      if (fence == null) {
+        fence = run;
+      } else if (run.startsWith(fence) && line.substring(marker.end).trim().isEmpty) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fence != null) continue;
+    yield line.replaceAll(_reasoningCodeSpan, ' ');
+  }
 }
 
 final _reasoningHan = RegExp(r'\p{Script=Han}', unicode: true);
 final _reasoningLatinWords = RegExp(r'\p{Script=Latin}+', unicode: true);
+// A short word can start a phrase ('I see'); a row of one-letter variables cannot.
+final _reasoningLatinPhrase = RegExp(r'\p{Script=Latin}[ \t]+\p{Script=Latin}{2}', unicode: true);
+final _reasoningFence = RegExp(r'^ {0,3}(`{3,}|~{3,})');
+final _reasoningCodeSpan = RegExp(r'(`+).*?\1');
+final _reasoningDisplayMath = RegExp(r'(?<!\\)(?:\$\$.*?(?<!\\)\$\$|\\\[.*?(?<!\\)\\\])', dotAll: true);
 // A lone Greek letter (θ, α) or a letterlike symbol (µ, ℝ) is notation, not a
 // language; Greek words still are.
 final _reasoningOtherLetters = RegExp(

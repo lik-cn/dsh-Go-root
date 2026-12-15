@@ -1,5 +1,4 @@
-// 舞台 › 本局 › 在对话里搜索 (docs/design/roleplay-roadmap.md P1, engine T24):
-// a line or a word across every branch of this chat, newest first, each hit
+// 舞台 › 本局 › 在对话里搜索: a line or a word across every branch of this chat, newest first, each hit
 // with the words around it. A hit opens whole, to read or copy, or to go to
 // in the story: its branch becomes the current one and the chat scrolls there.
 
@@ -217,12 +216,13 @@ class _Hit extends StatelessWidget {
                   key: const ValueKey('tavern-chat-search-go'),
                   onPressed: () async {
                     final container = ProviderScope.containerOf(context, listen: false);
-                    final page = Navigator.of(context);
+                    final page = ModalRoute.of(context);
                     Navigator.of(sheet).pop();
-                    await container.read(tavernProvider).selectSibling(chatId, message.nodeId, message.siblingIndex);
+                    await container.read(tavernProvider).selectSibling(chatId, message.nodeId);
+                    if (page == null || !page.isCurrent) return;
                     Feel.tick();
                     container.read(tavernJumpProvider(chatId).notifier).go(message.nodeId);
-                    if (page.mounted) page.pop();
+                    page.navigator!.pop();
                   },
                   child: Text(l10n.tavernSearchGoTo),
                 ),
@@ -247,18 +247,28 @@ class _Hit extends StatelessWidget {
   );
 }
 
-/// [text] around the first [query], on one line: up to 20 characters before
-/// it (cut with …) and the rest after; the match as written. Letters match
-/// regardless of case, as the engine's search does. No match in the text (it
-/// was the speaker's name): the text's start.
+/// [text] around the first [query], on one line with up to 20 characters
+/// before the match. Search the original body with SQLite's ASCII folding.
+/// A hit on the speaker alone leaves the body unmarked.
 (String, String, String) tavernSearchSnippet(String text, String query) {
-  final line = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-  final at = query.isEmpty ? -1 : line.toLowerCase().indexOf(query.toLowerCase());
-  if (at < 0) return (line, '', '');
-  final from = at > 20 ? at - 20 : 0;
-  return (
-    '${from > 0 ? '…' : ''}${line.substring(from, at)}',
-    line.substring(at, at + query.length),
-    line.substring(at + query.length),
-  );
+  final line = _snippetLine(text).trim();
+  final rawAt = query.trim().isEmpty ? -1 : _asciiLower(text).indexOf(_asciiLower(query));
+  if (rawAt < 0) return (line, '', '');
+
+  // Measure the displayed context on either side of the real hit. Flattening
+  // the whole message before searching could match across an unrelated newline.
+  final at = _snippetLine(text.substring(0, rawAt)).trimLeft().length;
+  final end = line.length - _snippetLine(text.substring(rawAt + query.length)).trimRight().length;
+  final lead = RuneIterator.at(line, at);
+  var from = at;
+  for (var count = 0; count < 20 && lead.movePrevious(); count++) {
+    from = lead.rawIndex;
+  }
+  return ('${from > 0 ? '…' : ''}${line.substring(from, at)}', line.substring(at, end), line.substring(end));
 }
+
+final _snippetWhitespace = RegExp(r'\s+');
+final _asciiCapitals = RegExp(r'[A-Z]+');
+
+String _snippetLine(String text) => text.replaceAll(_snippetWhitespace, ' ');
+String _asciiLower(String text) => text.replaceAllMapped(_asciiCapitals, (run) => run[0]!.toLowerCase());
